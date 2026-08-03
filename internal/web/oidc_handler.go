@@ -151,7 +151,7 @@ func (h *WebHandler) HandleOIDCUserInfo(w http.ResponseWriter, r *http.Request) 
 
 }
 
-// 5. JWKS 密钥端点 (返回符合 JWK RFC 7517 规范的对称密钥，彻底解决 joserfc 报错)
+// 5. JWKS 密钥端点 (返回符合 JWK RFC 7517 规范的对称密钥)
 func (h *WebHandler) HandleJWKS(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 

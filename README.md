@@ -17,9 +17,10 @@ Copy `.env.example` to `.env` and adjust the environment variables:
 PORT=3090
 COMPANY_NAME=企业 AI 智能助手
 JWT_SECRET=super_secret_oidc_key_2026
-OPENWEBUI_URL=http://192.168.17.220:3080
+OPENWEBUI_URL=http://192.168.1.220:3080
 ADMIN_PASSWORD=admin123
 FAKE_EMAIL_DOMAIN=compant.local
+HOST_IP=192.168.1.220
 ```
 
 ## Build and Run

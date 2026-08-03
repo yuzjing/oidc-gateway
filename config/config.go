@@ -15,6 +15,7 @@ type AppConfig struct {
 	OpenWebUIURL    string
 	AdminPassword   string
 	FakeEmailDomain string
+	HostIP          string
 }
 
 // Global 导出给全局使用的配置对象
@@ -32,6 +33,7 @@ func LoadConfig() *AppConfig {
 		OpenWebUIURL:    getEnv("OPENWEBUI_URL", "http://localhost:3080"),
 		AdminPassword:   getEnv("ADMIN_PASSWORD", "admin123"),
 		FakeEmailDomain: getEnv("FAKE_EMAIL_DOMAIN", "company.com"),
+		HostIP:          getEnv("HOST_IP", "192.168.17.220"),
 	}
 
 	return Global

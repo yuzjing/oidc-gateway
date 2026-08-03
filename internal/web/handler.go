@@ -119,8 +119,7 @@ func (h *WebHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// 场景 B：直接在网关网址输入的 (redirect_uri 为空)
-		// 自动重定向到 Open WebUI 的单点登录调起地址！
+		// 自动重定向到 Open WebUI 的单点登录调起地址
 		openwebuiSSO := "http://192.168.17.220:3080/oauth/oidc/login"
 		http.Redirect(w, r, openwebuiSSO, http.StatusFound)
 		return

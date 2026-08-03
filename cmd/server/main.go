@@ -56,7 +56,7 @@ func main() {
 		http.Redirect(w, r, "/login", http.StatusFound)
 	})
 
-	// 启动 HTTP Web 服务，监听 8090 端口
+	// 启动 HTTP Web 服务，监听 3090 端口
 	log.Println(" Web 服务已启动，访问地址:")
 	log.Println(" 👉 员工登录申请页: http://localhost:3090/login")
 	log.Println(" 👉 管理员审批后台: http://localhost:3090/admin")
