@@ -66,7 +66,7 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("Web服务已启动(监听端口 %s)...\n", cfg.Port)
+		log.Printf("Web服务已启动(监听地址: http://%s:%s)...\n", cfg.HostIP, cfg.Port)
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("服务启动失败： %v\n", err)
 		}
