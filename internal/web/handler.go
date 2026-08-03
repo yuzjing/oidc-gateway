@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"oidc-gateway/config"
 	"oidc-gateway/internal/db"
 )
 
@@ -57,6 +58,7 @@ func (h *WebHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		// 原生写法渲染登录页
 		tmpl, _ := template.New("login").Parse(LoginHTML)
 		tmpl.Execute(w, map[string]string{
+			"CompanyName": config.Global.CompanyName,
 			"RedirectURI": redirectURI,
 			"State":       state,
 			"Nonce":       nonce,
@@ -252,8 +254,9 @@ func (h *WebHandler) HandleDelete(w http.ResponseWriter, r *http.Request) {
 	if isAdminAuthenticated(r) && r.Method == http.MethodPost {
 		employeeID := r.FormValue("employee_id")
 		_ = h.userRepo.DeleteUser(employeeID)
+		log.Printf("[ADMIN] 管理员彻底删除了用户工号: %s\n", employeeID)
 	}
-	log.Printf("[ADMIN] 管理员彻底删除了用户工号: %s\n", employeeID)
+
 	http.Redirect(w, r, "/admin", http.StatusFound)
 }
 

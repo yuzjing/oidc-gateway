@@ -5,6 +5,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+
+	"oidc-gateway/config"
 	"oidc-gateway/internal/db"
 	"oidc-gateway/internal/web"
 	"os"
@@ -19,6 +21,9 @@ func main() {
 		log.SetFlags(log.Ldate | log.Ltime | log.Lshortfile)
 
 	}
+
+	cfg := config.LoadConfig()
+	log.Println(" 已成功加载配置，公司名称:", cfg.CompanyName)
 
 	// 1. 初始化数据库
 	database, err := db.InitDB("oidc.db")
@@ -56,7 +61,7 @@ func main() {
 	log.Println(" 👉 员工登录申请页: http://localhost:3090/login")
 	log.Println(" 👉 管理员审批后台: http://localhost:3090/admin")
 
-	err = http.ListenAndServe(":3090", loggingMiddleware(http.DefaultServeMux))
+	err = http.ListenAndServe(":"+cfg.Port, loggingMiddleware(http.DefaultServeMux))
 	if err != nil {
 		log.Fatalf("服务启动失败: %v", err)
 	}

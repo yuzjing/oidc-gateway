@@ -26,7 +26,7 @@ const LoginHTML = `
 </head>
 <body>
     <div class="card">
-        <h2>企业工号登录</h2>
+        <h2>{{.CompanyName}}</h2>
 
         {{if .ErrorMsg}}
             <div class="error-msg">⚠️ {{.ErrorMsg}}</div>
