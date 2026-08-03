@@ -5,11 +5,15 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"time"
 
+	"context"
 	"oidc-gateway/config"
 	"oidc-gateway/internal/db"
 	"oidc-gateway/internal/web"
 	"os"
+	"os/signal"
+	"syscall"
 )
 
 func main() {
@@ -56,20 +60,37 @@ func main() {
 		http.Redirect(w, r, "/login", http.StatusFound)
 	})
 
-	// 启动 HTTP Web 服务，监听 3090 端口
-	log.Println(" Web 服务已启动，访问地址:")
-	log.Println(" 👉 员工登录申请页: http://localhost:3090/login")
-	log.Println(" 👉 管理员审批后台: http://localhost:3090/admin")
-
-	err = http.ListenAndServe(":"+cfg.Port, loggingMiddleware(http.DefaultServeMux))
-	if err != nil {
-		log.Fatalf("服务启动失败: %v", err)
+	server := &http.Server{
+		Addr:    ":" + cfg.Port,
+		Handler: loggingMiddleware(http.DefaultServeMux),
 	}
+
+	go func() {
+		log.Printf("Web服务已启动(监听端口 %s)...\n", cfg.Port)
+		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("服务启动失败： %v\n", err)
+		}
+	}()
+
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, os.Interrupt, syscall.SIGTERM)
+	<-quit
+
+	log.Println(" 收到退出信号，正在优雅关闭服务并立即释放端口...")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// 主动关闭监听 Socket 释放端口，并等待当前连接处理完毕
+	if err := server.Shutdown(ctx); err != nil {
+		log.Printf(" 服务关闭报错: %v\n", err)
+	}
+
+	log.Println(" 服务已安全退出，端口已成功释放！")
 }
 
 func loggingMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		log.Printf("[HTTP] %s %s (来自 IP: %s)\n", r.Method, r.URL.Path, r.RemoteAddr)
-		next.ServeHTTP(w, r) // 放行去处理真正的页面
+		log.Printf("[HTTP] %s %s\n", r.Method, r.URL.Path)
+		next.ServeHTTP(w, r)
 	})
 }

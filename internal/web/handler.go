@@ -96,6 +96,14 @@ func (h *WebHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if user.Status == "pending" {
+		log.Printf("[USER] 工号 %s (%s) 尝试登录，但账号待审核\n", user.EmployeeID, user.Name)
+
+		tmpl, _ := template.New("status").Parse(StatusHTML)
+		tmpl.Execute(w, user)
+		return
+	}
+
 	if user.Status == "approved" {
 		// 场景 A：从 Open WebUI 跳过来的 (带有 redirect_uri)，带上 Code 跳回去
 		log.Printf("[USER] 工号 %s (%s) 登录成功！\n", user.EmployeeID, user.Name)
@@ -124,6 +132,13 @@ func (h *WebHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, openwebuiSSO, http.StatusFound)
 		return
 	}
+
+	tmpl, _ := template.New("login").Parse(LoginHTML)
+	tmpl.Execute(w, map[string]string{
+		"ErrorMsg":    "账号状态异常，请联系管理员",
+		"RedirectURI": redirectURI,
+		"State":       state,
+	})
 }
 
 func (h *WebHandler) HandleRegister(w http.ResponseWriter, r *http.Request) {
