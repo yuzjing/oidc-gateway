@@ -19,6 +19,7 @@ COMPANY_NAME=企业 AI 智能助手
 JWT_SECRET=super_secret_oidc_key_2026
 OPENWEBUI_URL=http://192.168.17.220:3080
 ADMIN_PASSWORD=admin123
+FAKE_EMAIL_DOMAIN=compant.local
 ```
 
 ## Build and Run

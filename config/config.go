@@ -9,11 +9,12 @@ import (
 
 // AppConfig 全局配置结构体
 type AppConfig struct {
-	Port          string
-	CompanyName   string
-	JWTSecret     string
-	OpenWebUIURL  string
-	AdminPassword string
+	Port            string
+	CompanyName     string
+	JWTSecret       string
+	OpenWebUIURL    string
+	AdminPassword   string
+	FakeEmailDomain string
 }
 
 // Global 导出给全局使用的配置对象
@@ -25,11 +26,12 @@ func LoadConfig() *AppConfig {
 	_ = godotenv.Load()
 
 	Global = &AppConfig{
-		Port:          getEnv("PORT", "3090"),
-		CompanyName:   getEnv("COMPANY_NAME", "企业工号单点登录网关"),
-		JWTSecret:     getEnv("JWT_SECRET", "default_secret_key_2026"),
-		OpenWebUIURL:  getEnv("OPENWEBUI_URL", "http://localhost:3080"),
-		AdminPassword: getEnv("ADMIN_PASSWORD", "admin123"),
+		Port:            getEnv("PORT", "3090"),
+		CompanyName:     getEnv("COMPANY_NAME", "企业工号单点登录网关"),
+		JWTSecret:       getEnv("JWT_SECRET", "default_secret_key_2026"),
+		OpenWebUIURL:    getEnv("OPENWEBUI_URL", "http://localhost:3080"),
+		AdminPassword:   getEnv("ADMIN_PASSWORD", "admin123"),
+		FakeEmailDomain: getEnv("FAKE_EMAIL_DOMAIN", "company.com"),
 	}
 
 	return Global

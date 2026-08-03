@@ -7,7 +7,9 @@ package web
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"oidc-gateway/config"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -67,7 +69,7 @@ func (h *WebHandler) HandleOIDCToken(w http.ResponseWriter, r *http.Request) {
 
 	user, _ := h.userRepo.GetByEmployeeID(employeeID)
 	name := employeeID
-	email := employeeID + "@tcae.com"
+	email := fmt.Sprintf("%s@%s", employeeID, config.Global.FakeEmailDomain)
 	role := "user"
 	if user != nil {
 		name = user.Name
@@ -124,7 +126,7 @@ func (h *WebHandler) HandleOIDCUserInfo(w http.ResponseWriter, r *http.Request) 
 		user, _ := h.userRepo.GetByEmployeeID(employeeID)
 
 		name := employeeID
-		email := employeeID + "@tcae.com"
+		email := fmt.Sprintf("%s@%s", employeeID, config.Global.FakeEmailDomain)
 		role := "user"
 		if user != nil {
 			name = user.Name

@@ -4,6 +4,7 @@ package web
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"html/template"
 	"log"
 	"net/http"
@@ -145,13 +146,14 @@ func (h *WebHandler) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 
 	}
+	fakeEmail := fmt.Sprintf("%s@%s", employeeID, config.Global.FakeEmailDomain)
 
 	newUser := &db.User{
 		EmployeeID: employeeID,
 		Name:       name,
 		Department: department,
 		Password:   password,
-		FakeEmail:  employeeID + "@tcae.com",
+		FakeEmail:  fakeEmail,
 	}
 
 	err := h.userRepo.CreatePendingUser(newUser)
