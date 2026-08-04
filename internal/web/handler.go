@@ -10,16 +10,21 @@ import (
 	"net/http"
 	"oidc-gateway/config"
 	"oidc-gateway/internal/db"
+	"oidc-gateway/internal/wechat"
 )
 
 // web struct
 
 type WebHandler struct {
-	userRepo *db.UserRepo
+	userRepo     *db.UserRepo
+	wechatClient *wechat.Client
 }
 
-func NewWebHandler(repo *db.UserRepo) *WebHandler {
-	return &WebHandler{userRepo: repo}
+func NewWebHandler(repo *db.UserRepo, wechatClient *wechat.Client) *WebHandler {
+	return &WebHandler{
+		userRepo:     repo,
+		wechatClient: wechatClient,
+	}
 }
 
 func (h *WebHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {

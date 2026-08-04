@@ -11,6 +11,7 @@ import (
 	"oidc-gateway/config"
 	"oidc-gateway/internal/db"
 	"oidc-gateway/internal/web"
+	"oidc-gateway/internal/wechat"
 	"os"
 	"os/signal"
 	"syscall"
@@ -36,9 +37,11 @@ func main() {
 	}
 	defer database.Close()
 
+	wechatClient := wechat.NewClient(cfg.WeChatCorpID, cfg.WeChatCorpSecret)
+
 	// 2. 初始化 Repo 和 WebHandler
 	userRepo := db.NewUserRepo(database)
-	webHandler := web.NewWebHandler(userRepo)
+	webHandler := web.NewWebHandler(userRepo, wechatClient)
 
 	// 知识点 1：注册 Web 路由
 	http.HandleFunc("/login", webHandler.HandleLogin)
@@ -54,6 +57,7 @@ func main() {
 	http.HandleFunc("/oauth/userinfo", webHandler.HandleOIDCUserInfo)
 	http.HandleFunc("/.well-known/jwks.json", webHandler.HandleJWKS)
 	http.HandleFunc("/change-password", webHandler.HandleChangePassword)
+	http.HandleFunc("/wechat/login", webHandler.HandleWeChatLogin)
 
 	// 根路径默认重定向到 /login
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

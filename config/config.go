@@ -16,6 +16,10 @@ type AppConfig struct {
 	AdminPassword   string
 	FakeEmailDomain string
 	HostIP          string
+
+	WeChatCorpID     string
+	WeChatAgentID    string
+	WeChatCorpSecret string
 }
 
 // Global 导出给全局使用的配置对象
@@ -34,6 +38,10 @@ func LoadConfig() *AppConfig {
 		AdminPassword:   getEnv("ADMIN_PASSWORD", "admin123"),
 		FakeEmailDomain: getEnv("FAKE_EMAIL_DOMAIN", "company.com"),
 		HostIP:          getEnv("HOST_IP", "192.168.17.220"),
+
+		WeChatCorpID:     getEnv("WECHAT_CORPID", ""),
+		WeChatAgentID:    getEnv("WECHAT_AGENTID", ""),
+		WeChatCorpSecret: getEnv("WECHAT_CORPSECRET", ""),
 	}
 
 	return Global
