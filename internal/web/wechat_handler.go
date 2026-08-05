@@ -12,6 +12,13 @@ import (
 
 // 处理企业微信应用免密登录 (/wechat/login)
 func (h *WebHandler) HandleWeChatLogin(w http.ResponseWriter, r *http.Request) {
+
+	if !config.Global.EnableWeChat {
+		log.Println("[WeChat] 企业微信集成功能未启用，已拦截请求")
+		http.Error(w, "企业微信集成功能当前已禁用，请使用工号密码登录", http.StatusForbidden)
+		return
+	}
+
 	// 1. 获取企微重定向发过来的临时授权码 code
 	code := r.URL.Query().Get("code")
 	if code == "" {

@@ -9,6 +9,7 @@ import (
 
 // AppConfig 全局配置结构体
 type AppConfig struct {
+	EnableWeChat    bool
 	Port            string
 	CompanyName     string
 	JWTSecret       string
@@ -31,6 +32,7 @@ func LoadConfig() *AppConfig {
 	_ = godotenv.Load()
 
 	Global = &AppConfig{
+		EnableWeChat:    getEnvBool("ENABLE_WECHAT", false),
 		Port:            getEnv("PORT", "3090"),
 		CompanyName:     getEnv("COMPANY_NAME", "企业工号单点登录网关"),
 		JWTSecret:       getEnv("JWT_SECRET", "default_secret_key_2026"),
@@ -53,4 +55,12 @@ func getEnv(key, defaultValue string) string {
 		return value
 	}
 	return defaultValue
+}
+
+func getEnvBool(key string, fallback bool) bool {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback
+	}
+	return value == "true" || value == "1"
 }
