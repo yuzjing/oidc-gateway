@@ -26,7 +26,7 @@ func (h *WebHandler) HandleWeChatLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 2. 调用企微 API：秒级自动查出 (工号, 真实姓名, 部门)
+	// 2. 调用企微 (工号, 真实姓名, 部门)
 	wechatUser, err := h.wechatClient.GetUserInfoByCode(code)
 	if err != nil {
 		log.Printf("[WeChat Error] 企微鉴权失败: %v\n", err)

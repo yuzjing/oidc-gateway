@@ -30,9 +30,10 @@ type acessTokenResq struct {
 }
 
 type userInfoResp struct {
-	ErrCode int    `json:"errcode"`
-	ErrMsg  string `json:"errmsg"`
-	UserID  string `json:"UserId"`
+	ErrCode    int    `json:"errcode"`
+	ErrMsg     string `json:"errmsg"`
+	UserID     string `json:"userid"`
+	UserTicket string `json:"user_ticket"`
 }
 
 type userDetailResq struct {
@@ -75,14 +76,16 @@ func (c *Client) GetUserInfoByCode(code string) (*WeChatUser, error) {
 
 	var tokenData acessTokenResq
 
-	_ = json.NewDecoder(resp.Body).Decode(&tokenData)
+	if err := json.NewDecoder(resp.Body).Decode(&tokenData); err != nil {
+		return nil, fmt.Errorf("解析企微 Token 响应失败(非标准JSON): %v", err)
+	}
 
 	if tokenData.ErrCode != 0 {
 		return nil, fmt.Errorf("企微 Token 报错: %s", tokenData.ErrMsg)
 	}
 
 	// 根据 Code 查工号 UserId
-	userURL := fmt.Sprintf("https://qyapi.weixin.qq.com/cgi-bin/user/getuserinfo?access_token=%s&code=%s", tokenData.AccessToken, code)
+	userURL := fmt.Sprintf("https://qyapi.weixin.qq.com/cgi-bin/auth/getuserinfo?access_token=%s&code=%s", tokenData.AccessToken, code)
 	userResp, err := c.httpClient.Get(userURL)
 	if err != nil {
 		return nil, fmt.Errorf("请求企微 UserId 失败: %v", err)
@@ -90,7 +93,10 @@ func (c *Client) GetUserInfoByCode(code string) (*WeChatUser, error) {
 	defer userResp.Body.Close()
 
 	var userData userInfoResp
-	_ = json.NewDecoder(userResp.Body).Decode(&userData)
+
+	if err := json.NewDecoder(resp.Body).Decode(&userData); err != nil {
+		return nil, fmt.Errorf("解析企微 userid 响应失败(非标准JSON): %v", err)
+	}
 	if userData.UserID == "" {
 		return nil, fmt.Errorf("未能获取到企微 UserId")
 	}
