@@ -264,15 +264,15 @@ const RegisterHTML = `
         <form action="/register" method="POST">
             <div class="form-group">
                 <label>工号</label>
-                <input type="text" name="employee_id" placeholder="例如: 10086" required>
+                <input type="text" name="employee_id" placeholder="请填入工号" required>
             </div>
             <div class="form-group">
                 <label>真实姓名</label>
-                <input type="text" name="name" placeholder="例如: 张三" required>
+                <input type="text" name="name" placeholder="请填入真实姓名" required>
             </div>
             <div class="form-group">
                 <label>所属部门</label>
-                <input type="text" name="department" placeholder="例如: 技术研发部" required>
+                <input type="text" name="department" placeholder="请填入所属部门" required>
             </div>
             <div class="form-group">
                 <label>设置密码</label>
