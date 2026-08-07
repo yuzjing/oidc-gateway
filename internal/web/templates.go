@@ -932,3 +932,73 @@ const ForgotPasswordHTML = `
 </body>
 </html>
 `
+
+const AlreadyLoggedInHTML = `
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>登录跳转中</title>
+    <!-- 2秒后自动跳转 -->
+    <meta http-equiv="refresh" content="2;url={{.TargetURL}}">
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: #f8fafc;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+            color: #0f172a;
+        }
+        .card {
+            background: white;
+            padding: 40px;
+            border-radius: 16px;
+            box-shadow: 0 10px 25px -5px rgba(0,0,0,0.05);
+            text-align: center;
+            max-width: 360px;
+            width: 100%;
+        }
+        .avatar {
+            font-size: 48px;
+            margin-bottom: 16px;
+        }
+        h2 {
+            margin: 0 0 8px 0;
+            font-size: 20px;
+            font-weight: 600;
+        }
+        p {
+            color: #64748b;
+            font-size: 14px;
+            margin: 0 0 24px 0;
+            line-height: 1.5;
+        }
+        .btn {
+            display: block;
+            background: #2563eb;
+            color: white;
+            padding: 12px 20px;
+            border-radius: 8px;
+            text-decoration: none;
+            font-size: 14px;
+            font-weight: 500;
+            transition: background 0.2s;
+        }
+        .btn:hover {
+            background: #1d4ed8;
+        }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <div class="avatar">👋</div>
+        <h2>欢迎回来，{{.Name}}！</h2>
+        <p>检测到您已成功登录系统<br>正在为您跳转至 Open WebUI...</p>
+        <a href="{{.TargetURL}}" class="btn">立即跳转</a>
+    </div>
+</body>
+</html>
+`

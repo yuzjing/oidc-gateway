@@ -12,6 +12,7 @@ import (
 	"oidc-gateway/config"
 	"oidc-gateway/internal/db"
 	"oidc-gateway/internal/wechat"
+	"strings"
 )
 
 // ===== 新增：定义管理页面数据包装结构体 =====
@@ -56,18 +57,41 @@ func (h *WebHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 
 	if r.Method == http.MethodGet {
 
+		// 1. 判定管理员：如果管理员已登录，直接静默重定向到 /admin 管理面板
+		if isAdminAuthenticated(r) {
+			http.Redirect(w, r, "/admin", http.StatusFound)
+			return
+		}
+
+		// 2. 判定普通用户：检查 Cookie
 		cookie, err := r.Cookie("user_session")
-		if err == nil && cookie.Value != "" && redirectURI != "" {
+		if err == nil && cookie.Value != "" {
 			user, _ := h.userRepo.GetByEmployeeID(cookie.Value)
 			if user != nil && user.Status == "approved" {
-				code := "code_" + user.EmployeeID
-				authCodes[code] = AuthData{EmployeeID: user.EmployeeID, Nonce: nonce}
-				targetURL := redirectURI + "?code=" + code + "&state=" + state
-				http.Redirect(w, r, targetURL, http.StatusFound)
+				// 计算应该跳往的目标 URL
+				var targetURL string
+
+				if redirectURI != "" {
+					// 场景 A：从 Open WebUI OAuth 跳过来的，带上 Code 跳回 Open WebUI
+					code := "code_" + user.EmployeeID
+					authCodes[code] = AuthData{EmployeeID: user.EmployeeID, Nonce: nonce}
+					targetURL = fmt.Sprintf("%s?code=%s&state=%s", redirectURI, code, state)
+				} else {
+					// 场景 B：用户直接打开网关首页，引导跳往 Open WebUI SSO 入口
+					targetURL = fmt.Sprintf("%s/oauth/oidc/login", strings.TrimRight(config.Global.OpenWebUIURL, "/"))
+				}
+
+				// 渲染“您已登录，点击跳转”友好提示页面
+				tmpl, _ := template.New("already_logged_in").Parse(AlreadyLoggedInHTML)
+				tmpl.Execute(w, map[string]string{
+					"Name":      user.Name,
+					"TargetURL": targetURL,
+				})
 				return
 			}
 		}
 
+		// 3. 未登录用户/Session失效：正常展示输入框登录页
 		tmpl, _ := template.New("login").Parse(LoginHTML)
 		tmpl.Execute(w, map[string]string{
 			"CompanyName": config.Global.CompanyName,
@@ -76,7 +100,6 @@ func (h *WebHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 			"Nonce":       nonce,
 		})
 		return
-
 	}
 
 	user, err := h.userRepo.GetByEmployeeID(employeeID)
@@ -137,8 +160,8 @@ func (h *WebHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		openwebuiSSO := "http://192.168.17.220:3080/oauth/oidc/login"
-		http.Redirect(w, r, openwebuiSSO, http.StatusFound)
+		targetURL := fmt.Sprintf("%s/oauth/oidc/login", strings.TrimRight(config.Global.OpenWebUIURL, "/"))
+		http.Redirect(w, r, targetURL, http.StatusFound)
 		return
 	}
 
