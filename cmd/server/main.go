@@ -56,8 +56,10 @@ func main() {
 	http.HandleFunc("/oauth/token", webHandler.HandleOIDCToken)
 	http.HandleFunc("/oauth/userinfo", webHandler.HandleOIDCUserInfo)
 	http.HandleFunc("/.well-known/jwks.json", webHandler.HandleJWKS)
+	http.HandleFunc("/forgot-password", webHandler.HandleForgotPassword)
 	http.HandleFunc("/change-password", webHandler.HandleChangePassword)
 	http.HandleFunc("/wechat/login", webHandler.HandleWeChatLogin)
+	http.HandleFunc("/admin/reset-password", webHandler.HandleResetPassword)
 
 	// 根路径默认重定向到 /login
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

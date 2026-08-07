@@ -13,7 +13,7 @@ type User struct {
 	Password   string `json:"password"`
 	FakeEmail  string `json:"fake_email"`
 	Role       string `json:"role"`
-	Status     string `json:"status`
+	Status     string `json:"status"`
 }
 
 type UserRepo struct {
@@ -125,4 +125,14 @@ func (r *UserRepo) UpdatePassword(employeeID, oldPassword, newPassword string) e
 
 	return nil
 
+}
+
+// ResetPasswordByAdmin 管理员强制重置用户密码
+func (r *UserRepo) ResetPasswordByAdmin(employeeID, newPassword string) error {
+	if employeeID == "admin" {
+		return fmt.Errorf("不能重置超级管理员账号密码")
+	}
+	query := `UPDATE users SET password = ? WHERE employee_id = ?`
+	_, err := r.db.Exec(query, newPassword, employeeID)
+	return err
 }

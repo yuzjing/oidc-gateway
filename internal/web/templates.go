@@ -144,7 +144,9 @@ const LoginHTML = `
         <div class="divider"></div>
 
         <div class="action-links">
-            <a href="/change-password" class="link">忘记密码?</a>
+            <a href="/forgot-password" class="link">忘记密码?</a>
+            <span style="color:#e2e8f0">|</span>
+            <a href="/change-password" class="link">修改密码</a>
             <div>
                 <span style="color:var(--text-sub)">新员工?</span>
                 <a href="/register" class="link link-bold" style="margin-left: 4px;">注册账号</a>
@@ -374,7 +376,7 @@ const StatusHTML = `
             <div class="user-info">
                 <strong>{{.EmployeeID}}</strong> | {{.Name}} ({{.Department}})
             </div>
-            <p class="desc">恭喜！您已获得 Open WebUI 的访问权限。<br>现在可以使用您的工号和密码登录系统。</p>
+            <p class="desc">恭喜！您已获得访问权限。<br>现在可以使用您的工号和密码登录系统。</p>
         {{else}}
             <div class="icon-wrapper">⏳</div>
             <h2>等待管理员审核</h2>
@@ -396,84 +398,123 @@ const AdminLoginHTML = `
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <title>管理员后台认证</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>管理员后台 - 统一身份认证</title>
     <style>
+        /* 复用主登录页的样式变量 */
         :root {
-            --primary: #0f172a; /* Darker for admin */
-            --bg-color: #f1f5f9;
+            --primary: #2563eb;
+            --primary-hover: #1d4ed8;
+            --bg-color: #f8fafc;
             --card-bg: #ffffff;
             --text-main: #0f172a;
-            --border: #cbd5e1;
+            --text-sub: #64748b;
+            --border: #e2e8f0;
             --error-bg: #fef2f2;
             --error-text: #ef4444;
+            --shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
         }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
         body {
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
             background-color: var(--bg-color);
+            background-image: radial-gradient(#e2e8f0 1px, transparent 1px);
+            background-size: 24px 24px;
             display: flex;
             justify-content: center;
             align-items: center;
             min-height: 100vh;
-            margin: 0;
+            color: var(--text-main);
         }
-        .admin-card {
+        .auth-card {
             background: var(--card-bg);
+            width: 100%;
+            max-width: 400px;
             padding: 40px;
-            border-radius: 12px;
-            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
-            width: 360px;
-            border-top: 4px solid var(--primary);
+            border-radius: 16px;
+            box-shadow: var(--shadow);
+            border: 1px solid rgba(255,255,255,0.5);
         }
-        h2 { text-align: center; color: var(--text-main); margin-top: 0; margin-bottom: 24px; font-size: 18px; letter-spacing: 0.5px; }
+        .brand-header { text-align: center; margin-bottom: 32px; }
+        h2 { font-size: 24px; font-weight: 700; color: var(--text-main); margin-bottom: 8px; letter-spacing: -0.5px; }
+        .subtitle { font-size: 14px; color: var(--text-sub); }
+        
         .form-group { margin-bottom: 20px; }
-        label { display: block; margin-bottom: 8px; font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: #64748b; font-weight: 700; }
+        label { display: block; font-size: 13px; font-weight: 600; color: var(--text-main); margin-bottom: 8px; }
         input {
             width: 100%;
-            padding: 12px;
+            padding: 12px 16px;
             border: 1px solid var(--border);
-            border-radius: 6px;
+            border-radius: 8px;
             font-size: 14px;
-            box-sizing: border-box;
+            transition: all 0.2s ease;
+            background: #fff;
         }
-        input:focus { border-color: var(--primary); outline: none; }
-        .btn-admin {
+        input:focus {
+            border-color: var(--primary);
+            outline: none;
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
+        }
+        
+        .btn-primary {
             width: 100%;
             background: var(--primary);
             color: white;
             border: none;
             padding: 12px;
-            border-radius: 6px;
-            font-size: 14px;
+            border-radius: 8px;
+            font-size: 15px;
             font-weight: 600;
             cursor: pointer;
-            text-transform: uppercase;
+            transition: background 0.2s;
         }
-        .btn-admin:hover { opacity: 0.9; }
-        .msg-error {
-            background: var(--error-bg);
-            color: var(--error-text);
-            padding: 10px;
-            border-radius: 6px;
+        .btn-primary:hover { background: var(--primary-hover); }
+
+        .msg-box {
+            padding: 12px 16px;
+            border-radius: 8px;
             font-size: 13px;
-            margin-bottom: 20px;
-            text-align: center;
+            margin-bottom: 24px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .msg-error { background: var(--error-bg); color: var(--error-text); border: 1px solid #fecaca; }
+        
+        .admin-badge {
+            display: inline-block;
+            background: #0f172a;
+            color: white;
+            font-size: 10px;
+            padding: 2px 6px;
+            border-radius: 4px;
+            vertical-align: middle;
+            margin-left: 8px;
+            font-weight: normal;
         }
     </style>
 </head>
 <body>
-    <div class="admin-card">
-        <h2>ADMIN CONSOLE</h2>
+    <div class="auth-card">
+        <div class="brand-header">
+            <h2>管理员控制台 <span class="admin-badge">ADMIN</span></h2>
+            <p class="subtitle">请输入安全密钥以访问后台</p>
+        </div>
 
         {{if .ErrorMsg}}
-            <div class="msg-error">{{.ErrorMsg}}</div>
+            <div class="msg-box msg-error">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                {{.ErrorMsg}}
+            </div>
         {{end}}
 
         <form action="/admin/login" method="POST">
             <div class="form-group">
-                <label>Security Key</label>
-                <input type="password" name="password" placeholder="Enter admin password" required autofocus>
+                <label for="password">安全密钥 / Security Key</label>
+                <input type="password" id="password" name="password" placeholder="请输入管理员密码" required autofocus>
             </div>
-            <button type="submit" class="btn-admin">Authenticate</button>
+            
+            <button type="submit" class="btn-primary">进入后台</button>
         </form>
     </div>
 </body>
@@ -599,7 +640,17 @@ const AdminHTML = `
             <h2>用户权限管理中心</h2>
             <a href="/admin/logout" class="btn-logout">退出管理</a>
         </div>
-        
+        {{if .ResetSuccess}}
+        <div style="background:#f0fdf4; border:1px solid #bbf7d0; color:#166534; padding:12px 16px; border-radius:8px; margin-bottom:16px; font-size:14px;">
+            ✅ {{.ResetSuccess}}
+        </div>
+        {{end}}
+
+        {{if .ResetError}}
+        <div style="background:#fef2f2; border:1px solid #fecaca; color:#991b1b; padding:12px 16px; border-radius:8px; margin-bottom:16px; font-size:14px;">
+            ❌ {{.ResetError}}
+        </div>
+        {{end}}    
         <table>
             <thead>
                 <tr>
@@ -612,7 +663,7 @@ const AdminHTML = `
                 </tr>
             </thead>
             <tbody>
-                {{range .}}
+                {{range .Users}}
                 <tr>
                     <td style="font-family: monospace; font-weight: 500;">{{.EmployeeID}}</td>
                     <td style="font-weight: 500;">{{.Name}}</td>
@@ -633,6 +684,11 @@ const AdminHTML = `
                                     <button type="submit" class="btn-sm btn-approve">通过</button>
                                 </form>
                             {{end}}
+                            <button type="button" class="btn-sm btn-delete" 
+                                onclick="showResetModal('{{.EmployeeID}}', '{{.Name}}')"
+                                style="color: var(--warning); border-color: #fcd34d; background: #fffbeb;">
+                                重置密码
+                            </button>
                             <form action="/admin/delete" method="POST" style="margin:0;" onsubmit="return confirm('警告：确定要永久删除用户 {{.Name}} 吗？此操作不可恢复。');">
                                 <input type="hidden" name="employee_id" value="{{.EmployeeID}}" />
                                 <button type="submit" class="btn-sm btn-delete">删除</button>
@@ -652,7 +708,46 @@ const AdminHTML = `
             <a href="/login">← 返回前台登录页面</a>
         </div>
     </div>
+
+    <div id="resetModal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.5); z-index:1000;">
+        <div style="background:white; padding:24px; border-radius:12px; max-width:400px; margin:100px auto;">
+            <h3 style="margin:0 0 8px;">重置密码</h3>
+            <p id="resetUserName" style="margin:0 0 16px; color:#64748b; font-size:14px;"></p>
+            
+            <form id="resetForm" action="/admin/reset-password" method="POST">
+                <input type="hidden" name="employee_id" id="resetEmployeeID">
+                <label style="display:block; margin-bottom:4px; font-size:13px; font-weight:500;">新密码 *</label>
+                <input type="password" name="new_password" required placeholder="请输入新密码" 
+                        style="width:100%; padding:8px 12px; border:1px solid #e2e8f0; border-radius:6px; box-sizing:border-box; margin-bottom:16px;">
+                
+                <div style="display:flex; gap:8px; justify-content:flex-end;">
+                    <button type="button" onclick="closeResetModal()" 
+                            style="padding:8px 16px; border:1px solid #e2e8f0; border-radius:6px; background:white; cursor:pointer;">取消</button>
+                    <button type="submit" 
+                            style="padding:8px 16px; border:none; border-radius:6px; background:#2563eb; color:white; cursor:pointer;">确认重置</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+    function showResetModal(employeeID, name) {
+        document.getElementById('resetEmployeeID').value = employeeID;
+        document.getElementById('resetUserName').textContent = '用户：' + name;
+        document.getElementById('resetModal').style.display = 'block';
+    }
+
+    function closeResetModal() {
+        document.getElementById('resetModal').style.display = 'none';
+    }
+
+    document.getElementById('resetModal').addEventListener('click', function(e) {
+        if (e.target === this) closeResetModal();
+    });
+
+    </script>
 </body>
+
 </html>
 `
 
@@ -770,6 +865,69 @@ const ChangePasswordHTML = `
             <button type="submit" class="btn-primary">确认修改</button>
         </form>
         <a href="/login" class="back-link">返回登录页</a>
+    </div>
+</body>
+</html>
+`
+
+// 7. 忘记密码提示页 HTML
+const ForgotPasswordHTML = `
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>找回密码</title>
+    <style>
+        :root {
+            --primary: #2563eb;
+            --bg-color: #f8fafc;
+            --card-bg: #ffffff;
+            --text-main: #0f172a;
+            --text-sub: #64748b;
+            --shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background-color: var(--bg-color);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            color: var(--text-main);
+        }
+        .auth-card {
+            background: var(--card-bg);
+            width: 100%;
+            max-width: 400px;
+            padding: 40px;
+            border-radius: 16px;
+            box-shadow: var(--shadow);
+            text-align: center;
+        }
+        h2 { font-size: 22px; font-weight: 700; margin-bottom: 16px; }
+        .desc { font-size: 14px; color: var(--text-sub); line-height: 1.6; margin-bottom: 32px; }
+        .btn-back {
+            display: inline-block;
+            background: var(--primary);
+            color: white;
+            padding: 10px 24px;
+            border-radius: 8px;
+            text-decoration: none;
+            font-size: 14px;
+            font-weight: 500;
+        }
+    </style>
+</head>
+<body>
+    <div class="auth-card">
+        <h2>无法自动重置密码</h2>
+        <p class="desc">
+            为了保障账号安全，系统暂不支持在线自助重置密码。<br><br>
+            请联系 IT 支持中心，<br>
+            提供您的<strong>工号</strong>和<strong>姓名</strong>进行人工核验重置。
+        </p>
+        <a href="/login" class="btn-back">返回登录页</a>
     </div>
 </body>
 </html>

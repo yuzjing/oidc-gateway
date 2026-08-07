@@ -8,10 +8,18 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"net/url"
 	"oidc-gateway/config"
 	"oidc-gateway/internal/db"
 	"oidc-gateway/internal/wechat"
 )
+
+// ===== 新增：定义管理页面数据包装结构体 =====
+type AdminPageData struct {
+	ResetSuccess string
+	ResetError   string
+	Users        []*db.User
+}
 
 // web struct
 
@@ -50,7 +58,6 @@ func (h *WebHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 
 		cookie, err := r.Cookie("user_session")
 		if err == nil && cookie.Value != "" && redirectURI != "" {
-			// 如果 Cookie 里的工号存在且已审核，免输密码，自动带着 Code 跳回 Open WebUI
 			user, _ := h.userRepo.GetByEmployeeID(cookie.Value)
 			if user != nil && user.Status == "approved" {
 				code := "code_" + user.EmployeeID
@@ -61,7 +68,6 @@ func (h *WebHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		// 原生写法渲染登录页
 		tmpl, _ := template.New("login").Parse(LoginHTML)
 		tmpl.Execute(w, map[string]string{
 			"CompanyName": config.Global.CompanyName,
@@ -110,7 +116,6 @@ func (h *WebHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if user.Status == "approved" {
-		// 场景 A：从 Open WebUI 跳过来的 (带有 redirect_uri)，带上 Code 跳回去
 		log.Printf("[USER] 工号 %s (%s) 登录成功！\n", user.EmployeeID, user.Name)
 
 		http.SetCookie(w, &http.Cookie{
@@ -132,7 +137,6 @@ func (h *WebHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// 自动重定向到 Open WebUI 的单点登录调起地址
 		openwebuiSSO := "http://192.168.17.220:3080/oauth/oidc/login"
 		http.Redirect(w, r, openwebuiSSO, http.StatusFound)
 		return
@@ -182,12 +186,12 @@ func (h *WebHandler) HandleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("[REGISTER] 新用户提交申请: 工号 %s, 姓名: %s, 部门: %s\n", newUser.EmployeeID, newUser.Name, newUser.Department)
 
-	// 展示状态提示页
 	tmpl, _ := template.New("status").Parse(StatusHTML)
 	tmpl.Execute(w, newUser)
 
 }
 
+// ===== 修正后的 HandleAdmin =====
 func (h *WebHandler) HandleAdmin(w http.ResponseWriter, r *http.Request) {
 	if !isAdminAuthenticated(r) {
 		tmpl, _ := template.New("admin_login").Parse(AdminLoginHTML)
@@ -197,12 +201,20 @@ func (h *WebHandler) HandleAdmin(w http.ResponseWriter, r *http.Request) {
 
 	AllUsers, err := h.userRepo.ListAllUsers()
 	if err != nil {
+		log.Printf("[Error] 获取用户列表失败: %v\n", err)
 		http.Error(w, "获取审核列表失败", http.StatusInternalServerError)
 		return
 	}
 
+	// 从 URL 参数中获取成功/错误提示信息
+	data := AdminPageData{
+		ResetSuccess: r.URL.Query().Get("success"),
+		ResetError:   r.URL.Query().Get("error"),
+		Users:        AllUsers, // 装入用户列表
+	}
+
 	tmpl, _ := template.New("admin").Parse(AdminHTML)
-	tmpl.Execute(w, AllUsers)
+	tmpl.Execute(w, data)
 }
 
 func (h *WebHandler) HandleApprove(w http.ResponseWriter, r *http.Request) {
@@ -260,17 +272,16 @@ func (h *WebHandler) HandleAdminLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *WebHandler) HandleAdminLogout(w http.ResponseWriter, r *http.Request) {
-	currentAdminToken = "" // 销毁内存 Token
+	currentAdminToken = ""
 	http.SetCookie(w, &http.Cookie{
 		Name:   "admin_session",
 		Value:  "",
 		Path:   "/admin",
-		MaxAge: -1, // 立即过期
+		MaxAge: -1,
 	})
 	http.Redirect(w, r, "/admin", http.StatusFound)
 }
 
-// ===== 新增：处理删除用户 (/admin/delete) =====
 func (h *WebHandler) HandleDelete(w http.ResponseWriter, r *http.Request) {
 	if isAdminAuthenticated(r) && r.Method == http.MethodPost {
 		employeeID := r.FormValue("employee_id")
@@ -295,7 +306,7 @@ func (h *WebHandler) HandleChangePassword(w http.ResponseWriter, r *http.Request
 	err := h.userRepo.UpdatePassword(employeeID, oldPassword, newPassword)
 	if err != nil {
 		tmpl, _ := template.New("change_password").Parse(ChangePasswordHTML)
-		tmpl.Execute(w, map[string]string{"ErrosMsg": err.Error()})
+		tmpl.Execute(w, map[string]string{"ErrorMsg": err.Error()})
 		return
 
 	}
@@ -303,4 +314,44 @@ func (h *WebHandler) HandleChangePassword(w http.ResponseWriter, r *http.Request
 
 	tmpl, _ := template.New("change_password").Parse(ChangePasswordHTML)
 	tmpl.Execute(w, map[string]string{"SuccessMsg": "密码修改成功！请使用新密码重新登录。"})
+}
+
+func (h *WebHandler) HandleForgotPassword(w http.ResponseWriter, r *http.Request) {
+	tmpl, _ := template.New("forgot_password").Parse(ForgotPasswordHTML)
+	tmpl.Execute(w, nil)
+}
+
+// ===== 修正后的 HandleResetPassword =====
+func (h *WebHandler) HandleResetPassword(w http.ResponseWriter, r *http.Request) {
+	if !isAdminAuthenticated(r) {
+		http.Redirect(w, r, "/admin", http.StatusFound)
+		return
+	}
+
+	if r.Method == http.MethodPost {
+		employeeID := r.FormValue("employee_id")
+		newPassword := r.FormValue("new_password")
+
+		if newPassword == "" {
+			log.Printf("[ADMIN] 重置密码失败: 新密码为空, 工号=%s\n", employeeID)
+			redirectURL := "/admin?error=" + url.QueryEscape("密码不能为空")
+			http.Redirect(w, r, redirectURL, http.StatusFound)
+			return
+		}
+
+		err := h.userRepo.ResetPasswordByAdmin(employeeID, newPassword)
+		if err != nil {
+			log.Printf("[ADMIN] 重置密码失败: %v\n", err)
+			redirectURL := "/admin?error=" + url.QueryEscape("重置失败："+err.Error())
+			http.Redirect(w, r, redirectURL, http.StatusFound)
+			return
+		}
+
+		log.Printf("[ADMIN] 已重置工号 %s 的密码\n", employeeID)
+		redirectURL := "/admin?success=" + url.QueryEscape("工号 ["+employeeID+"] 的密码已重置成功！")
+		http.Redirect(w, r, redirectURL, http.StatusFound)
+		return
+	}
+
+	http.Redirect(w, r, "/admin", http.StatusFound)
 }
