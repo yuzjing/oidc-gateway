@@ -1,8 +1,9 @@
-// internal/web/handler.go
 package web
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"html/template"
@@ -12,17 +13,24 @@ import (
 	"oidc-gateway/config"
 	"oidc-gateway/internal/db"
 	"oidc-gateway/internal/wechat"
+	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
-// ===== 新增：定义管理页面数据包装结构体 =====
 type AdminPageData struct {
 	ResetSuccess string
 	ResetError   string
 	Users        []*db.User
 }
 
-// web struct
+type PortalPageData struct {
+	CompanyName string
+	User        *db.User
+	Apps        []config.OIDCApp
+	IsAdmin     bool
+}
 
 type WebHandler struct {
 	userRepo     *db.UserRepo
@@ -36,250 +44,347 @@ func NewWebHandler(repo *db.UserRepo, wechatClient *wechat.Client) *WebHandler {
 	}
 }
 
-func (h *WebHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
+// ---------- 会话签名工具（防 Cookie 篡改） ----------
 
-	employeeID := r.FormValue("employee_id")
-	password := r.FormValue("password")
+func signUserSession(employeeID string, ttl time.Duration) string {
+	exp := time.Now().Add(ttl).Unix()
+	payload := fmt.Sprintf("%s|%d", employeeID, exp)
+	mac := hmac.New(sha256.New, []byte(config.Global.JWTSecret))
+	mac.Write([]byte(payload))
+	sig := hex.EncodeToString(mac.Sum(nil))
+	return payload + "|" + sig
+}
+
+func verifyUserSession(cookieVal string) (string, bool) {
+	parts := strings.Split(cookieVal, "|")
+	if len(parts) != 3 {
+		return "", false
+	}
+	employeeID, expStr, sig := parts[0], parts[1], parts[2]
+	exp, err := strconv.ParseInt(expStr, 10, 64)
+	if err != nil || time.Now().Unix() > exp {
+		return "", false
+	}
+	payload := employeeID + "|" + expStr
+	mac := hmac.New(sha256.New, []byte(config.Global.JWTSecret))
+	mac.Write([]byte(payload))
+	expectedSig := hex.EncodeToString(mac.Sum(nil))
+	if !hmac.Equal([]byte(sig), []byte(expectedSig)) {
+		return "", false
+	}
+	return employeeID, true
+}
+
+func buildCallbackURL(redirectURI, code, state string) (string, error) {
+	u, err := url.Parse(redirectURI)
+	if err != nil {
+		return "", err
+	}
+	q := u.Query()
+	q.Set("code", code)
+	if state != "" {
+		q.Set("state", state)
+	}
+	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
+// ---------- 登录、门户与登出 ----------
+
+func (h *WebHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	redirectURI := r.FormValue("redirect_uri")
 	if redirectURI == "" {
 		redirectURI = r.URL.Query().Get("redirect_uri")
 	}
-
 	state := r.FormValue("state")
 	if state == "" {
 		state = r.URL.Query().Get("state")
 	}
-
 	nonce := r.FormValue("nonce")
 	if nonce == "" {
 		nonce = r.URL.Query().Get("nonce")
 	}
+	clientID := r.FormValue("client_id")
+	if clientID == "" {
+		clientID = r.URL.Query().Get("client_id")
+	}
 
-	if r.Method == http.MethodGet {
-
-		// 1. 判定管理员：如果管理员已登录，直接静默重定向到 /admin 管理面板
-		if isAdminAuthenticated(r) {
-			http.Redirect(w, r, "/admin", http.StatusFound)
+	// 若带有 redirect_uri，先做白名单验证（防开放重定向）
+	if redirectURI != "" {
+		app, ok := matchAppByRedirectURI(redirectURI)
+		if !ok {
+			http.Error(w, "非法的回调地址 redirect_uri", http.StatusBadRequest)
 			return
 		}
+		if clientID == "" {
+			clientID = app.ID
+		}
+	}
 
-		// 2. 判定普通用户：检查 Cookie
-		cookie, err := r.Cookie("user_session")
-		if err == nil && cookie.Value != "" {
-			user, _ := h.userRepo.GetByEmployeeID(cookie.Value)
-			if user != nil && user.Status == "approved" {
-				// 计算应该跳往的目标 URL
-				var targetURL string
-
-				if redirectURI != "" {
-					// 场景 A：从 Open WebUI OAuth 跳过来的，带上 Code 跳回 Open WebUI
-					code := "code_" + user.EmployeeID
-					authCodes[code] = AuthData{EmployeeID: user.EmployeeID, Nonce: nonce}
-					targetURL = fmt.Sprintf("%s?code=%s&state=%s", redirectURI, code, state)
-				} else {
-					// 场景 B：用户直接打开网关首页，引导跳往 Open WebUI SSO 入口
-					targetURL = fmt.Sprintf("%s/oauth/oidc/login", strings.TrimRight(config.Global.OpenWebUIURL, "/"))
+	if r.Method == http.MethodGet {
+		if cookie, err := r.Cookie("user_session"); err == nil {
+			if empID, ok := verifyUserSession(cookie.Value); ok {
+				user, _ := h.userRepo.GetByEmployeeID(empID)
+				if user != nil && user.Status == "approved" {
+					if redirectURI != "" {
+						// 从业务系统跳来且网关已登录：直接 302 静默回跳
+						code := issueAuthCode(user.EmployeeID, nonce, clientID)
+						targetURL, err := buildCallbackURL(redirectURI, code, state)
+						if err != nil {
+							http.Error(w, "回调地址异常", http.StatusBadRequest)
+							return
+						}
+						http.Redirect(w, r, targetURL, http.StatusFound)
+						return
+					}
+					// 直接打开网关：进入应用工作台门户
+					http.Redirect(w, r, "/portal", http.StatusFound)
+					return
 				}
-
-				// 渲染“您已登录，点击跳转”友好提示页面
-				tmpl, _ := template.New("already_logged_in").Parse(AlreadyLoggedInHTML)
-				tmpl.Execute(w, map[string]string{
-					"Name":      user.Name,
-					"TargetURL": targetURL,
-				})
-				return
 			}
 		}
 
-		// 3. 未登录用户/Session失效：正常展示输入框登录页
 		tmpl, _ := template.New("login").Parse(LoginHTML)
-		tmpl.Execute(w, map[string]string{
+		_ = tmpl.Execute(w, map[string]string{
 			"CompanyName": config.Global.CompanyName,
 			"RedirectURI": redirectURI,
 			"State":       state,
 			"Nonce":       nonce,
+			"ClientID":    clientID,
 		})
 		return
 	}
 
-	user, err := h.userRepo.GetByEmployeeID(employeeID)
+	employeeID := strings.TrimSpace(r.FormValue("employee_id"))
+	password := r.FormValue("password")
 
+	user, err := h.userRepo.GetByEmployeeID(employeeID)
 	if err != nil {
 		log.Printf("[Error] 登录查询数据库失败: %v\n", err)
 		http.Error(w, "数据库查询失败", http.StatusInternalServerError)
 		return
 	}
 
+	renderError := func(msg string) {
+		tmpl, _ := template.New("login").Parse(LoginHTML)
+		_ = tmpl.Execute(w, map[string]string{
+			"CompanyName": config.Global.CompanyName,
+			"ErrorMsg":    msg,
+			"RedirectURI": redirectURI,
+			"State":       state,
+			"Nonce":       nonce,
+			"ClientID":    clientID,
+		})
+	}
+
 	if user == nil {
-		tmpl, _ := template.New("login").Parse(LoginHTML)
-		tmpl.Execute(w, map[string]string{
-			"ErrorMsg":    "该工号尚未注册，请先点击下方按钮提交注册申请！",
-			"RedirectURI": redirectURI,
-			"State":       state,
-		})
+		renderError("该工号尚未注册，请先点击下方按钮提交注册申请！")
 		return
 	}
-
-	if user.Password != password {
-		tmpl, _ := template.New("login").Parse(LoginHTML)
-		tmpl.Execute(w, map[string]string{
-			"ErrorMsg":    "密码错误，请重新输入！",
-			"RedirectURI": redirectURI,
-			"State":       state,
-		})
+	if !h.userRepo.VerifyPassword(user, password) {
+		renderError("密码错误，请重新输入！")
 		return
 	}
-
 	if user.Status == "pending" {
 		log.Printf("[USER] 工号 %s (%s) 尝试登录，但账号待审核\n", user.EmployeeID, user.Name)
-
 		tmpl, _ := template.New("status").Parse(StatusHTML)
-		tmpl.Execute(w, user)
+		_ = tmpl.Execute(w, user)
+		return
+	}
+	if user.Status != "approved" {
+		renderError("账号状态异常，请联系管理员")
 		return
 	}
 
-	if user.Status == "approved" {
-		log.Printf("[USER] 工号 %s (%s) 登录成功！\n", user.EmployeeID, user.Name)
+	log.Printf("[USER] 工号 %s (%s) 登录成功！\n", user.EmployeeID, user.Name)
 
-		http.SetCookie(w, &http.Cookie{
-			Name:     "user_session",
-			Value:    user.EmployeeID,
-			Path:     "/",
-			HttpOnly: true,
-			MaxAge:   3600,
-		})
+	// 签发防篡改会话 Cookie
+	http.SetCookie(w, &http.Cookie{
+		Name:     "user_session",
+		Value:    signUserSession(user.EmployeeID, 2*time.Hour),
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   7200,
+	})
 
-		if redirectURI != "" {
-			code := "code_" + user.EmployeeID
-			authCodes[code] = AuthData{
-				EmployeeID: user.EmployeeID,
-				Nonce:      nonce,
-			}
-			targetURL := redirectURI + "?code=" + code + "&state=" + state
-			http.Redirect(w, r, targetURL, http.StatusFound)
+	if redirectURI != "" {
+		code := issueAuthCode(user.EmployeeID, nonce, clientID)
+		targetURL, err := buildCallbackURL(redirectURI, code, state)
+		if err != nil {
+			http.Error(w, "回调地址异常", http.StatusBadRequest)
 			return
 		}
-
-		targetURL := fmt.Sprintf("%s/oauth/oidc/login", strings.TrimRight(config.Global.OpenWebUIURL, "/"))
 		http.Redirect(w, r, targetURL, http.StatusFound)
 		return
 	}
 
-	tmpl, _ := template.New("login").Parse(LoginHTML)
-	tmpl.Execute(w, map[string]string{
-		"ErrorMsg":    "账号状态异常，请联系管理员",
-		"RedirectURI": redirectURI,
-		"State":       state,
+	http.Redirect(w, r, "/portal", http.StatusFound)
+}
+
+func (h *WebHandler) HandlePortal(w http.ResponseWriter, r *http.Request) {
+	cookie, err := r.Cookie("user_session")
+	if err != nil {
+		http.Redirect(w, r, "/login", http.StatusFound)
+		return
+	}
+	empID, ok := verifyUserSession(cookie.Value)
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusFound)
+		return
+	}
+	user, err := h.userRepo.GetByEmployeeID(empID)
+	if err != nil || user == nil || user.Status != "approved" {
+		http.Redirect(w, r, "/login", http.StatusFound)
+		return
+	}
+
+	isAdmin := strings.EqualFold(user.Role, "admin")
+	var visibleApps []config.OIDCApp
+	for _, app := range config.Global.Apps {
+		if app.RequiredRole == "" || (app.RequiredRole == "admin" && isAdmin) {
+			visibleApps = append(visibleApps, app)
+		}
+	}
+
+	tmpl, _ := template.New("portal").Parse(PortalHTML)
+	_ = tmpl.Execute(w, PortalPageData{
+		CompanyName: config.Global.CompanyName,
+		User:        user,
+		Apps:        visibleApps,
+		IsAdmin:     isAdmin,
 	})
+}
+
+func (h *WebHandler) HandleLogout(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     "user_session",
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		MaxAge:   -1,
+	})
+	http.Redirect(w, r, "/login", http.StatusFound)
 }
 
 func (h *WebHandler) HandleRegister(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		tmpl, _ := template.New("register").Parse(RegisterHTML)
-		tmpl.Execute(w, nil)
+		_ = tmpl.Execute(w, nil)
 		return
 	}
 
-	employeeID := r.FormValue("employee_id")
-	name := r.FormValue("name")
-	department := r.FormValue("department")
+	employeeID := strings.TrimSpace(r.FormValue("employee_id"))
+	name := strings.TrimSpace(r.FormValue("name"))
+	department := strings.TrimSpace(r.FormValue("department"))
 	password := r.FormValue("password")
-	existingUser, _ := h.userRepo.GetByEmployeeID(employeeID)
 
+	if employeeID == "" || name == "" || password == "" {
+		tmpl, _ := template.New("register").Parse(RegisterHTML)
+		_ = tmpl.Execute(w, map[string]string{"ErrorMsg": "请完整填写所有必填信息！"})
+		return
+	}
+
+	existingUser, _ := h.userRepo.GetByEmployeeID(employeeID)
 	if existingUser != nil {
 		tmpl, _ := template.New("register").Parse(RegisterHTML)
-		tmpl.Execute(w, map[string]string{"ErrorMsg": "该工号已经注册过，请直接登录！"})
+		_ = tmpl.Execute(w, map[string]string{"ErrorMsg": "该工号已经注册过，请直接登录！"})
 		return
-
 	}
-	fakeEmail := fmt.Sprintf("%s@%s", employeeID, config.Global.FakeEmailDomain)
 
 	newUser := &db.User{
 		EmployeeID: employeeID,
 		Name:       name,
 		Department: department,
 		Password:   password,
-		FakeEmail:  fakeEmail,
+		FakeEmail:  fmt.Sprintf("%s@%s", employeeID, config.Global.FakeEmailDomain),
 	}
 
-	err := h.userRepo.CreatePendingUser(newUser)
-	if err != nil {
+	if err := h.userRepo.CreatePendingUser(newUser); err != nil {
 		http.Error(w, "注册申请失败", http.StatusInternalServerError)
 		return
 	}
 	log.Printf("[REGISTER] 新用户提交申请: 工号 %s, 姓名: %s, 部门: %s\n", newUser.EmployeeID, newUser.Name, newUser.Department)
 
 	tmpl, _ := template.New("status").Parse(StatusHTML)
-	tmpl.Execute(w, newUser)
-
+	_ = tmpl.Execute(w, newUser)
 }
 
-// ===== 修正后的 HandleAdmin =====
+// ---------- 管理员后台逻辑（全部强制鉴权 + 互斥锁保护） ----------
+
+var (
+	currentAdminToken string
+	adminTokenMu      sync.RWMutex
+)
+
+func generateRandomToken() string {
+	b := make([]byte, 24)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func isAdminAuthenticated(r *http.Request) bool {
+	adminTokenMu.RLock()
+	tok := currentAdminToken
+	adminTokenMu.RUnlock()
+	if tok == "" {
+		return false
+	}
+	cookie, err := r.Cookie("admin_session")
+	return err == nil && cookie.Value == tok
+}
+
 func (h *WebHandler) HandleAdmin(w http.ResponseWriter, r *http.Request) {
 	if !isAdminAuthenticated(r) {
 		tmpl, _ := template.New("admin_login").Parse(AdminLoginHTML)
-		tmpl.Execute(w, nil)
+		_ = tmpl.Execute(w, nil)
 		return
 	}
 
-	AllUsers, err := h.userRepo.ListAllUsers()
+	allUsers, err := h.userRepo.ListAllUsers()
 	if err != nil {
 		log.Printf("[Error] 获取用户列表失败: %v\n", err)
 		http.Error(w, "获取审核列表失败", http.StatusInternalServerError)
 		return
 	}
 
-	// 从 URL 参数中获取成功/错误提示信息
-	data := AdminPageData{
+	tmpl, _ := template.New("admin").Parse(AdminHTML)
+	_ = tmpl.Execute(w, AdminPageData{
 		ResetSuccess: r.URL.Query().Get("success"),
 		ResetError:   r.URL.Query().Get("error"),
-		Users:        AllUsers, // 装入用户列表
-	}
-
-	tmpl, _ := template.New("admin").Parse(AdminHTML)
-	tmpl.Execute(w, data)
+		Users:        allUsers,
+	})
 }
 
 func (h *WebHandler) HandleApprove(w http.ResponseWriter, r *http.Request) {
+	if !isAdminAuthenticated(r) {
+		http.Error(w, "未授权操作", http.StatusUnauthorized)
+		return
+	}
 	if r.Method == http.MethodPost {
 		employeeID := r.FormValue("employee_id")
 		_ = h.userRepo.ApproveUser(employeeID)
 		log.Printf("[ADMIN] 管理员通过了工号 %s 的审核申请\n", employeeID)
-
-		http.Redirect(w, r, "/admin", http.StatusFound)
 	}
-}
-
-var currentAdminToken string
-
-func generateRandomToken() string {
-
-	b := make([]byte, 16)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
-}
-
-func isAdminAuthenticated(r *http.Request) bool {
-	if currentAdminToken == "" {
-		return false
-	}
-
-	cookie, err := r.Cookie("admin_session")
-	return err == nil && cookie.Value == currentAdminToken
+	http.Redirect(w, r, "/admin", http.StatusFound)
 }
 
 func (h *WebHandler) HandleAdminLogin(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		password := r.FormValue("password")
 		adminUser, _ := h.userRepo.GetByEmployeeID("admin")
-		if adminUser != nil && adminUser.Password == password {
-			currentAdminToken = generateRandomToken()
+		if adminUser != nil && h.userRepo.VerifyPassword(adminUser, password) {
+			tok := generateRandomToken()
+			adminTokenMu.Lock()
+			currentAdminToken = tok
+			adminTokenMu.Unlock()
 
 			http.SetCookie(w, &http.Cookie{
 				Name:     "admin_session",
-				Value:    currentAdminToken,
+				Value:    tok,
 				Path:     "/admin",
 				HttpOnly: true,
+				SameSite: http.SameSiteLaxMode,
 				MaxAge:   3600,
 			})
 			http.Redirect(w, r, "/admin", http.StatusFound)
@@ -287,15 +392,17 @@ func (h *WebHandler) HandleAdminLogin(w http.ResponseWriter, r *http.Request) {
 		}
 
 		tmpl, _ := template.New("admin_login").Parse(AdminLoginHTML)
-		tmpl.Execute(w, map[string]string{"ErrorMsg": "管理员密码错误！"})
+		_ = tmpl.Execute(w, map[string]string{"ErrorMsg": "管理员密码错误！"})
 		return
-
 	}
 	http.Redirect(w, r, "/admin", http.StatusFound)
 }
 
 func (h *WebHandler) HandleAdminLogout(w http.ResponseWriter, r *http.Request) {
+	adminTokenMu.Lock()
 	currentAdminToken = ""
+	adminTokenMu.Unlock()
+
 	http.SetCookie(w, &http.Cookie{
 		Name:   "admin_session",
 		Value:  "",
@@ -306,45 +413,46 @@ func (h *WebHandler) HandleAdminLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *WebHandler) HandleDelete(w http.ResponseWriter, r *http.Request) {
-	if isAdminAuthenticated(r) && r.Method == http.MethodPost {
+	if !isAdminAuthenticated(r) {
+		http.Error(w, "未授权操作", http.StatusUnauthorized)
+		return
+	}
+	if r.Method == http.MethodPost {
 		employeeID := r.FormValue("employee_id")
 		_ = h.userRepo.DeleteUser(employeeID)
 		log.Printf("[ADMIN] 管理员彻底删除了用户工号: %s\n", employeeID)
 	}
-
 	http.Redirect(w, r, "/admin", http.StatusFound)
 }
 
 func (h *WebHandler) HandleChangePassword(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		tmpl, _ := template.New("ChangePasswordHTML").Parse(ChangePasswordHTML)
-		tmpl.Execute(w, nil)
+		_ = tmpl.Execute(w, nil)
 		return
 	}
 
-	employeeID := r.FormValue("employee_id")
+	employeeID := strings.TrimSpace(r.FormValue("employee_id"))
 	oldPassword := r.FormValue("old_password")
 	newPassword := r.FormValue("new_password")
 
 	err := h.userRepo.UpdatePassword(employeeID, oldPassword, newPassword)
 	if err != nil {
 		tmpl, _ := template.New("change_password").Parse(ChangePasswordHTML)
-		tmpl.Execute(w, map[string]string{"ErrorMsg": err.Error()})
+		_ = tmpl.Execute(w, map[string]string{"ErrorMsg": err.Error()})
 		return
-
 	}
 	log.Printf("[USER] 工号 %s 修改密码成功！\n", employeeID)
 
 	tmpl, _ := template.New("change_password").Parse(ChangePasswordHTML)
-	tmpl.Execute(w, map[string]string{"SuccessMsg": "密码修改成功！请使用新密码重新登录。"})
+	_ = tmpl.Execute(w, map[string]string{"SuccessMsg": "密码修改成功！请使用新密码重新登录。"})
 }
 
 func (h *WebHandler) HandleForgotPassword(w http.ResponseWriter, r *http.Request) {
 	tmpl, _ := template.New("forgot_password").Parse(ForgotPasswordHTML)
-	tmpl.Execute(w, nil)
+	_ = tmpl.Execute(w, nil)
 }
 
-// ===== 修正后的 HandleResetPassword =====
 func (h *WebHandler) HandleResetPassword(w http.ResponseWriter, r *http.Request) {
 	if !isAdminAuthenticated(r) {
 		http.Redirect(w, r, "/admin", http.StatusFound)
@@ -356,25 +464,17 @@ func (h *WebHandler) HandleResetPassword(w http.ResponseWriter, r *http.Request)
 		newPassword := r.FormValue("new_password")
 
 		if newPassword == "" {
-			log.Printf("[ADMIN] 重置密码失败: 新密码为空, 工号=%s\n", employeeID)
-			redirectURL := "/admin?error=" + url.QueryEscape("密码不能为空")
-			http.Redirect(w, r, redirectURL, http.StatusFound)
+			http.Redirect(w, r, "/admin?error="+url.QueryEscape("密码不能为空"), http.StatusFound)
 			return
 		}
-
-		err := h.userRepo.ResetPasswordByAdmin(employeeID, newPassword)
-		if err != nil {
-			log.Printf("[ADMIN] 重置密码失败: %v\n", err)
-			redirectURL := "/admin?error=" + url.QueryEscape("重置失败："+err.Error())
-			http.Redirect(w, r, redirectURL, http.StatusFound)
+		if err := h.userRepo.ResetPasswordByAdmin(employeeID, newPassword); err != nil {
+			http.Redirect(w, r, "/admin?error="+url.QueryEscape("重置失败："+err.Error()), http.StatusFound)
 			return
 		}
 
 		log.Printf("[ADMIN] 已重置工号 %s 的密码\n", employeeID)
-		redirectURL := "/admin?success=" + url.QueryEscape("工号 ["+employeeID+"] 的密码已重置成功！")
-		http.Redirect(w, r, redirectURL, http.StatusFound)
+		http.Redirect(w, r, "/admin?success="+url.QueryEscape("工号 ["+employeeID+"] 的密码已重置成功！"), http.StatusFound)
 		return
 	}
-
 	http.Redirect(w, r, "/admin", http.StatusFound)
 }

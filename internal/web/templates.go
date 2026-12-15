@@ -1,6 +1,6 @@
 package web
 
-// 1. 美化版登录页面 HTML (移除Logo，纯文字标题)
+// 1. 登录页面 HTML
 const LoginHTML = `
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -123,10 +123,11 @@ const LoginHTML = `
             </div>
         {{end}}
 
-        <form action="/login?redirect_uri={{.RedirectURI}}&state={{.State}}" method="POST">
+        <form action="/login" method="POST">
             <input type="hidden" name="redirect_uri" value="{{.RedirectURI}}">
             <input type="hidden" name="state" value="{{.State}}">
             <input type="hidden" name="nonce" value="{{.Nonce}}">
+            <input type="hidden" name="client_id" value="{{.ClientID}}">
             
             <div class="form-group">
                 <label for="employee_id">工号 / Employee ID</label>
@@ -157,7 +158,7 @@ const LoginHTML = `
 </html>
 `
 
-// 2. 美化版注册页面 HTML
+// 2. 注册页面 HTML
 const RegisterHTML = `
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -292,7 +293,7 @@ const RegisterHTML = `
 </html>
 `
 
-// 3. 美化版审核状态提示页面 HTML
+// 3. 审核状态提示页面 HTML
 const StatusHTML = `
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -383,7 +384,7 @@ const StatusHTML = `
             <div class="user-info">
                 <strong>{{.EmployeeID}}</strong> | {{.Name}} ({{.Department}})
             </div>
-            <p class="unknown-desc">您的注册申请已提交至系统。<br>请联系部门管理员或 IT 支持进行审批，通过后即可登录。</p>
+            <p class="desc">您的注册申请已提交至系统。<br>请联系部门管理员或 IT 支持进行审批，通过后即可登录。</p>
         {{end}}
 
         <a href="/login" class="btn-back">返回登录页</a>
@@ -401,7 +402,6 @@ const AdminLoginHTML = `
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>管理员后台 - 统一身份认证</title>
     <style>
-        /* 复用主登录页的样式变量 */
         :root {
             --primary: #2563eb;
             --primary-hover: #1d4ed8;
@@ -641,13 +641,13 @@ const AdminHTML = `
             <a href="/admin/logout" class="btn-logout">退出管理</a>
         </div>
         {{if .ResetSuccess}}
-        <div style="background:#f0fdf4; border:1px solid #bbf7d0; color:#166534; padding:12px 16px; border-radius:8px; margin-bottom:16px; font-size:14px;">
+        <div style="background:#f0fdf4; border:1px solid #bbf7d0; color:#166534; padding:12px 16px; border-radius:8px; margin:16px 32px 0; font-size:14px;">
             ✅ {{.ResetSuccess}}
         </div>
         {{end}}
 
         {{if .ResetError}}
-        <div style="background:#fef2f2; border:1px solid #fecaca; color:#991b1b; padding:12px 16px; border-radius:8px; margin-bottom:16px; font-size:14px;">
+        <div style="background:#fef2f2; border:1px solid #fecaca; color:#991b1b; padding:12px 16px; border-radius:8px; margin:16px 32px 0; font-size:14px;">
             ❌ {{.ResetError}}
         </div>
         {{end}}    
@@ -705,7 +705,7 @@ const AdminHTML = `
         </table>
         
         <div class="footer-nav">
-            <a href="/login">← 返回前台登录页面</a>
+            <a href="/portal">← 返回应用工作台</a>
         </div>
     </div>
 
@@ -744,10 +744,8 @@ const AdminHTML = `
     document.getElementById('resetModal').addEventListener('click', function(e) {
         if (e.target === this) closeResetModal();
     });
-
     </script>
 </body>
-
 </html>
 `
 
@@ -864,7 +862,7 @@ const ChangePasswordHTML = `
             </div>
             <button type="submit" class="btn-primary">确认修改</button>
         </form>
-        <a href="/login" class="back-link">返回登录页</a>
+        <a href="/portal" class="back-link">返回工作台 / 登录页</a>
     </div>
 </body>
 </html>
@@ -933,13 +931,13 @@ const ForgotPasswordHTML = `
 </html>
 `
 
+// 8. 过渡跳转页面 HTML（保留以兼容 wechat_handler.go）
 const AlreadyLoggedInHTML = `
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
     <title>登录跳转中</title>
-    <!-- 2秒后自动跳转 -->
     <meta http-equiv="refresh" content="2;url={{.TargetURL}}">
     <style>
         body {
@@ -961,21 +959,9 @@ const AlreadyLoggedInHTML = `
             max-width: 360px;
             width: 100%;
         }
-        .avatar {
-            font-size: 48px;
-            margin-bottom: 16px;
-        }
-        h2 {
-            margin: 0 0 8px 0;
-            font-size: 20px;
-            font-weight: 600;
-        }
-        p {
-            color: #64748b;
-            font-size: 14px;
-            margin: 0 0 24px 0;
-            line-height: 1.5;
-        }
+        .avatar { font-size: 48px; margin-bottom: 16px; }
+        h2 { margin: 0 0 8px 0; font-size: 20px; font-weight: 600; }
+        p { color: #64748b; font-size: 14px; margin: 0 0 24px 0; line-height: 1.5; }
         .btn {
             display: block;
             background: #2563eb;
@@ -987,18 +973,136 @@ const AlreadyLoggedInHTML = `
             font-weight: 500;
             transition: background 0.2s;
         }
-        .btn:hover {
-            background: #1d4ed8;
-        }
+        .btn:hover { background: #1d4ed8; }
     </style>
 </head>
 <body>
     <div class="card">
         <div class="avatar">👋</div>
         <h2>欢迎回来，{{.Name}}！</h2>
-        <p>检测到您已成功登录系统<br>正在为您跳转至 Open WebUI...</p>
+        <p>检测到您已成功登录系统<br>正在为您跳转至应用平台...</p>
         <a href="{{.TargetURL}}" class="btn">立即跳转</a>
     </div>
+</body>
+</html>
+`
+
+// 9. 企业统一认证应用工作台 Portal HTML
+const PortalHTML = `
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{.CompanyName}} - 应用工作台</title>
+    <style>
+        :root {
+            --primary: #2563eb;
+            --primary-light: #eff6ff;
+            --bg: #f8fafc;
+            --surface: #ffffff;
+            --text: #0f172a;
+            --text-sub: #64748b;
+            --border: #e2e8f0;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            min-height: 100vh;
+        }
+        .topbar {
+            background: var(--surface);
+            border-bottom: 1px solid var(--border);
+            padding: 16px 32px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .brand { font-size: 18px; font-weight: 700; }
+        .user-bar { display: flex; align-items: center; gap: 12px; font-size: 13px; }
+        .user-pill {
+            background: var(--primary-light);
+            color: var(--primary);
+            padding: 6px 12px;
+            border-radius: 99px;
+            font-weight: 600;
+        }
+        .nav-btn {
+            text-decoration: none;
+            color: var(--text-sub);
+            border: 1px solid var(--border);
+            padding: 6px 12px;
+            border-radius: 6px;
+            transition: all 0.2s;
+        }
+        .nav-btn:hover { border-color: var(--primary); color: var(--primary); }
+        .nav-btn.danger:hover { border-color: #ef4444; color: #ef4444; }
+        .container { max-width: 1024px; margin: 48px auto; padding: 0 24px; }
+        .section-title { font-size: 22px; font-weight: 700; margin-bottom: 8px; }
+        .section-sub { color: var(--text-sub); font-size: 14px; margin-bottom: 32px; }
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+            gap: 20px;
+        }
+        .app-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            padding: 24px;
+            text-decoration: none;
+            color: inherit;
+            display: flex;
+            flex-direction: column;
+            transition: all 0.2s ease;
+            box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+        }
+        .app-card:hover {
+            transform: translateY(-2px);
+            border-color: var(--primary);
+            box-shadow: 0 10px 20px -5px rgba(37, 99, 235, 0.12);
+        }
+        .app-icon { font-size: 32px; margin-bottom: 14px; }
+        .app-name { font-size: 17px; font-weight: 700; margin-bottom: 8px; }
+        .app-desc { font-size: 13px; color: var(--text-sub); line-height: 1.6; flex: 1; }
+        .app-enter {
+            margin-top: 18px;
+            font-size: 13px;
+            font-weight: 600;
+            color: var(--primary);
+        }
+    </style>
+</head>
+<body>
+    <header class="topbar">
+        <div class="brand">{{.CompanyName}}</div>
+        <div class="user-bar">
+            <span class="user-pill">{{.User.Name}} ({{.User.EmployeeID}} · {{.User.Department}})</span>
+            {{if .IsAdmin}}
+                <a href="/admin" class="nav-btn">管理后台</a>
+            {{end}}
+            <a href="/change-password" class="nav-btn">修改密码</a>
+            <a href="/logout" class="nav-btn danger">退出登录</a>
+        </div>
+    </header>
+
+    <main class="container">
+        <h1 class="section-title">请选择要进入的系统</h1>
+        <p class="section-sub">您已完成统一身份认证，点击下方应用卡片即可进入对应平台（关联邮箱：{{.User.FakeEmail}}）</p>
+
+        <div class="grid">
+            {{range .Apps}}
+            <a href="{{.EntryURL}}" class="app-card">
+                <div class="app-icon">{{.Icon}}</div>
+                <div class="app-name">{{.Name}}</div>
+                <div class="app-desc">{{.Description}}</div>
+                <div class="app-enter">进入系统 →</div>
+            </a>
+            {{end}}
+        </div>
+    </main>
 </body>
 </html>
 `

@@ -1,9 +1,13 @@
+// internal/db/user_repo.go
 package db
 
 import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 type User struct {
@@ -24,40 +28,69 @@ func NewUserRepo(database *sql.DB) *UserRepo {
 	return &UserRepo{db: database}
 }
 
+func hashPassword(raw string) (string, error) {
+	b, err := bcrypt.GenerateFromPassword([]byte(raw), bcrypt.DefaultCost)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+// VerifyPassword 校验密码，并自动把历史明文密码平滑升级为 bcrypt 哈希
+func (r *UserRepo) VerifyPassword(u *User, inputPassword string) bool {
+	if u == nil {
+		return false
+	}
+	if strings.HasPrefix(u.Password, "$2a$") || strings.HasPrefix(u.Password, "$2b$") || strings.HasPrefix(u.Password, "$2y$") {
+		return bcrypt.CompareHashAndPassword([]byte(u.Password), []byte(inputPassword)) == nil
+	}
+	// 兼容旧版明文数据：比对成功后立即原地升级为 bcrypt
+	if u.Password == inputPassword {
+		if hashed, err := hashPassword(inputPassword); err == nil {
+			_, _ = r.db.Exec(`UPDATE users SET password = ? WHERE employee_id = ?`, hashed, u.EmployeeID)
+			u.Password = hashed
+		}
+		return true
+	}
+	return false
+}
+
 func (r *UserRepo) CreatePendingUser(u *User) error {
+	hashed, err := hashPassword(u.Password)
+	if err != nil {
+		return fmt.Errorf("hash password failed: %v", err)
+	}
 	query := `
-	INSERT INTO users (
-	employee_id, name, department, password, fake_email, role, status)
+	INSERT INTO users (employee_id, name, department, password, fake_email, role, status)
 	VALUES (?, ?, ?, ?, ?, 'user', 'pending');`
 
-	_, err := r.db.Exec(query, u.EmployeeID, u.Name, u.Department, u.Password, u.FakeEmail)
-	if err != nil {
-		return fmt.Errorf("Create user failed: %v", err)
+	if _, err := r.db.Exec(query, u.EmployeeID, u.Name, u.Department, hashed, u.FakeEmail); err != nil {
+		return fmt.Errorf("create user failed: %v", err)
 	}
-
 	return nil
 }
 
 func (r *UserRepo) GetByEmployeeID(employeeID string) (*User, error) {
-	query := `SELECT employee_id, name, department, password, fake_email, role, status FROM users WHERE employee_id = ? `
+	query := `SELECT employee_id, name, department, password, fake_email, role, status FROM users WHERE employee_id = ?`
 	row := r.db.QueryRow(query, employeeID)
 	var u User
 	err := row.Scan(&u.EmployeeID, &u.Name, &u.Department, &u.Password, &u.FakeEmail, &u.Role, &u.Status)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
+	if err != nil {
+		return nil, err
+	}
 	return &u, nil
 }
 
 func (r *UserRepo) ApproveUser(employeeID string) error {
-	query := `UPDATE users SET status = 'approved' WHERE employee_id = ?`
-	_, err := r.db.Exec(query, employeeID)
+	_, err := r.db.Exec(`UPDATE users SET status = 'approved' WHERE employee_id = ?`, employeeID)
 	return err
 }
 
 func (r *UserRepo) ListPendingUsers() ([]*User, error) {
-	query := `SELECT employee_id, name, department, fake_email, status FROM users WHERE status = 'pending'`
-	rows, err := r.db.Query(query)
+	rows, err := r.db.Query(`SELECT employee_id, name, department, fake_email, status FROM users WHERE status = 'pending'`)
 	if err != nil {
 		return nil, err
 	}
@@ -71,68 +104,59 @@ func (r *UserRepo) ListPendingUsers() ([]*User, error) {
 		}
 		list = append(list, &u)
 	}
-	return list, nil
-
+	return list, rows.Err()
 }
 
 func (r *UserRepo) ListAllUsers() ([]*User, error) {
-
-	query := `SELECT employee_id, name, department, fake_email, role, status FROM users WHERE employee_id != 'admin' ORDER BY created_at DESC`
-	rows, err := r.db.Query(query)
-
+	rows, err := r.db.Query(`SELECT employee_id, name, department, fake_email, role, status FROM users WHERE employee_id != 'admin' ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
 	}
-
 	defer rows.Close()
 
 	var list []*User
-
 	for rows.Next() {
 		var u User
-
 		if err := rows.Scan(&u.EmployeeID, &u.Name, &u.Department, &u.FakeEmail, &u.Role, &u.Status); err != nil {
 			return nil, err
 		}
-
 		list = append(list, &u)
 	}
-	return list, nil
-
+	return list, rows.Err()
 }
 
 func (r *UserRepo) DeleteUser(employeeID string) error {
 	if employeeID == "admin" {
 		return fmt.Errorf("不能删除超级管理员账号")
 	}
-	query := `DELETE FROM users WHERE employee_id = ?`
-
-	_, err := r.db.Exec(query, employeeID)
+	_, err := r.db.Exec(`DELETE FROM users WHERE employee_id = ?`, employeeID)
 	return err
 }
 
 func (r *UserRepo) UpdatePassword(employeeID, oldPassword, newPassword string) error {
-	query := `UPDATE users SET password = ? WHERE employee_id = ?  AND password = ?`
-	res, err := r.db.Exec(query, newPassword, employeeID, oldPassword)
+	u, err := r.GetByEmployeeID(employeeID)
 	if err != nil {
 		return err
 	}
-
-	rows, _ := res.RowsAffected()
-	if rows == 0 {
-		return fmt.Errorf("工号或密码错误")
+	if !r.VerifyPassword(u, oldPassword) {
+		return fmt.Errorf("工号或原密码错误")
 	}
-
-	return nil
-
+	hashed, err := hashPassword(newPassword)
+	if err != nil {
+		return err
+	}
+	_, err = r.db.Exec(`UPDATE users SET password = ? WHERE employee_id = ?`, hashed, employeeID)
+	return err
 }
 
-// ResetPasswordByAdmin 管理员强制重置用户密码
 func (r *UserRepo) ResetPasswordByAdmin(employeeID, newPassword string) error {
 	if employeeID == "admin" {
 		return fmt.Errorf("不能重置超级管理员账号密码")
 	}
-	query := `UPDATE users SET password = ? WHERE employee_id = ?`
-	_, err := r.db.Exec(query, newPassword, employeeID)
+	hashed, err := hashPassword(newPassword)
+	if err != nil {
+		return err
+	}
+	_, err = r.db.Exec(`UPDATE users SET password = ? WHERE employee_id = ?`, hashed, employeeID)
 	return err
 }

@@ -1,0 +1,36 @@
+[server]
+port = "3090"
+host_ip = "192.168.17.220"
+public_issuer = "http://192.168.17.220:3090"
+company_name = "企业 AI 统一认证平台"
+fake_email_domain = "company.com"
+
+[storage]
+db_path = "/data/oidc.db"
+rsa_key_path = "/data/oidc_rsa.pem"
+
+# 以后想接任何系统，只需在这里加一个 [[apps]] 块！
+[[apps]]
+id = "weknora"
+name = "WeKnora 企业知识库"
+description = "RAG 智能问答、多模态文档检索与 GraphRAG 平台"
+icon = "📚"
+entry_url = "http://192.168.17.220:30994/login"
+redirect_uris = ["http://192.168.17.220:30994/api/v1/auth/oidc/callback"]
+
+[[apps]]
+id = "openwebui"
+name = "Open WebUI 对话助手"
+description = "通用大模型对话工作台"
+icon = "💬"
+entry_url = "http://192.168.17.220:3080/oauth/oidc/login"
+redirect_uris = ["http://192.168.17.220:3080/oauth/oidc/callback"]
+
+[[apps]]
+id = "grafana"
+name = "集群算力监控 (Grafana)"
+description = "昇腾 NPU、vLLM 与网关并发可观测中心"
+icon = "📊"
+entry_url = "http://192.168.17.220:30300"
+redirect_uris = ["http://192.168.17.220:30300/login/generic_oauth"]
+required_role = "admin"  

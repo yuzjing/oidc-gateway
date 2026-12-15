@@ -1,0 +1,160 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: oidc
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: oidc-secrets
+  namespace: oidc
+type: Opaque
+stringData:
+  JWT_SECRET: "<REPLACE_WITH_32_CHAR_SECRET>"
+  ADMIN_PASSWORD: "<REPLACE_WITH_ADMIN_PASSWORD>"
+  OIDC_SECRET_WEKNORA: "weknora-secret-2026"
+  OIDC_SECRET_OPENWEBUI: "openwebui-secret-2026"
+  OIDC_SECRET_GRAFANA: "grafana-secret-2026"
+  WECHAT_CORPID: ""
+  WECHAT_AGENTID: ""
+  WECHAT_CORPSECRET: ""
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: oidc-config
+  namespace: oidc
+data:
+  config.toml: |
+    [server]
+    port = "3090"
+    host_ip = "192.168.17.220"
+    public_issuer = "http://192.168.17.220:30390"
+    company_name = "企业 AI 统一认证平台"
+    fake_email_domain = "company.com"
+    enable_wechat = false
+
+    [storage]
+    db_path = "/data/oidc.db"
+    rsa_key_path = "/data/oidc_rsa.pem"
+
+    [[apps]]
+    id = "weknora"
+    name = "WeKnora 企业知识库"
+    description = "RAG 智能问答、多模态文档检索与 GraphRAG 知识图谱"
+    icon = "📚"
+    entry_url = "http://192.168.17.220:30994/login"
+    redirect_uris = ["http://192.168.17.220:30994/api/v1/auth/oidc/callback"]
+
+    [[apps]]
+    id = "openwebui"
+    name = "Open WebUI 对话助手"
+    description = "通用大模型对话工作台"
+    icon = "💬"
+    entry_url = "http://192.168.17.220:3080/oauth/oidc/login"
+    redirect_uris = ["http://192.168.17.220:3080/oauth/oidc/callback"]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: oidc-data
+  namespace: oidc
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: oidc-gateway
+  namespace: oidc
+  labels:
+    app: oidc-gateway
+spec:
+  replicas: 1
+  # SQLite 单卷 RWO，必须 Recreate 先放锁再启新 Pod
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: oidc-gateway
+  template:
+    metadata:
+      labels:
+        app: oidc-gateway
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: oidc-gateway
+          # 替换为你的 GitHub 用户名/仓库名，如 ghcr.io/yourname/oidc-gateway:main
+          image: ghcr.io/<YOUR_GITHUB_USER>/oidc-gateway:main
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: CONFIG_PATH
+              value: "/etc/oidc-gateway/config.toml"
+          envFrom:
+            - secretRef:
+                name: oidc-secrets
+          ports:
+            - name: http
+              containerPort: 3090
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 3090
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 3090
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          volumeMounts:
+            - name: config
+              mountPath: /etc/oidc-gateway
+              readOnly: true
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: config
+          configMap:
+            name: oidc-config
+        - name: data
+          persistentVolumeClaim:
+            claimName: oidc-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: oidc-gateway
+  namespace: oidc
+spec:
+  type: NodePort
+  selector:
+    app: oidc-gateway
+  ports:
+    - name: http
+      port: 3090
+      targetPort: 3090
+      nodePort: 30390

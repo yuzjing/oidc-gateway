@@ -1,13 +1,10 @@
-// cmd/server/main.go
 package main
 
 import (
+	"context"
 	"io"
 	"log"
 	"net/http"
-	"time"
-
-	"context"
 	"oidc-gateway/config"
 	"oidc-gateway/internal/db"
 	"oidc-gateway/internal/web"
@@ -15,23 +12,24 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 )
 
 func main() {
-
-	logFile, err := os.OpenFile("gateway.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0666)
-	if err == nil {
-		multilWriter := io.MultiWriter(os.Stdout, logFile)
-		log.SetOutput(multilWriter)
-		log.SetFlags(log.Ldate | log.Ltime | log.Lshortfile)
-
+	log.SetFlags(log.Ldate | log.Ltime | log.Lshortfile)
+	// 容器环境默认仅打到 stdout（方便 K8s/K9s 采集）；仅当显式配置 LOG_FILE 时才同时写文件
+	if logPath := os.Getenv("LOG_FILE"); logPath != "" {
+		if logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0640); err == nil {
+			defer logFile.Close()
+			log.SetOutput(io.MultiWriter(os.Stdout, logFile))
+		}
 	}
 
 	cfg := config.LoadConfig()
-	log.Println(" 已成功加载配置，公司名称:", cfg.CompanyName)
+	log.Printf("已成功加载配置 | 公司: %s | 已注册应用数: %d\n", cfg.CompanyName, len(cfg.Apps))
 
-	// 1. 初始化数据库
-	database, err := db.InitDB("oidc.db")
+	// 1. 初始化数据库（路径与初始密码均从配置读取）
+	database, err := db.InitDB(cfg.DBPath, cfg.AdminPassword)
 	if err != nil {
 		log.Fatalf("数据库初始化失败: %v", err)
 	}
@@ -43,38 +41,51 @@ func main() {
 	userRepo := db.NewUserRepo(database)
 	webHandler := web.NewWebHandler(userRepo, wechatClient)
 
-	// 知识点 1：注册 Web 路由
+	// 3. 注册路由
+	http.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+	http.HandleFunc("/portal", webHandler.HandlePortal)
 	http.HandleFunc("/login", webHandler.HandleLogin)
-	http.HandleFunc("/register", webHandler.HandleRegister)     // 员工登录/申请页
-	http.HandleFunc("/admin", webHandler.HandleAdmin)           // 管理员审批后台
-	http.HandleFunc("/admin/approve", webHandler.HandleApprove) // 审批动作处理
+	http.HandleFunc("/logout", webHandler.HandleLogout)
+	http.HandleFunc("/register", webHandler.HandleRegister)
+	http.HandleFunc("/admin", webHandler.HandleAdmin)
+	http.HandleFunc("/admin/approve", webHandler.HandleApprove)
 	http.HandleFunc("/admin/login", webHandler.HandleAdminLogin)
 	http.HandleFunc("/admin/logout", webHandler.HandleAdminLogout)
 	http.HandleFunc("/admin/delete", webHandler.HandleDelete)
-	http.HandleFunc("/.well-known/openid-configuration", webHandler.HandleOIDCDiscovery)
-	http.HandleFunc("/oauth/authorize", webHandler.HandleOIDCAuthorize)
-	http.HandleFunc("/oauth/token", webHandler.HandleOIDCToken)
-	http.HandleFunc("/oauth/userinfo", webHandler.HandleOIDCUserInfo)
-	http.HandleFunc("/.well-known/jwks.json", webHandler.HandleJWKS)
+	http.HandleFunc("/admin/reset-password", webHandler.HandleResetPassword)
 	http.HandleFunc("/forgot-password", webHandler.HandleForgotPassword)
 	http.HandleFunc("/change-password", webHandler.HandleChangePassword)
 	http.HandleFunc("/wechat/login", webHandler.HandleWeChatLogin)
-	http.HandleFunc("/admin/reset-password", webHandler.HandleResetPassword)
 
-	// 根路径默认重定向到 /login
+	// OIDC 核心端点
+	http.HandleFunc("/.well-known/openid-configuration", webHandler.HandleOIDCDiscovery)
+	http.HandleFunc("/.well-known/jwks.json", webHandler.HandleJWKS)
+	http.HandleFunc("/oauth/authorize", webHandler.HandleOIDCAuthorize)
+	http.HandleFunc("/oauth/token", webHandler.HandleOIDCToken)
+	http.HandleFunc("/oauth/userinfo", webHandler.HandleOIDCUserInfo)
+
+	// 根路径默认进入统一应用门户（未登录自动跳 /login）
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/login", http.StatusFound)
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		http.Redirect(w, r, "/portal", http.StatusFound)
 	})
 
 	server := &http.Server{
-		Addr:    ":" + cfg.Port,
-		Handler: loggingMiddleware(http.DefaultServeMux),
+		Addr:              ":" + cfg.Port,
+		Handler:           loggingMiddleware(http.DefaultServeMux),
+		ReadHeaderTimeout: 10 * time.Second,
 	}
 
 	go func() {
-		log.Printf("Web服务已启动(监听地址: http://%s:%s)...\n", cfg.HostIP, cfg.Port)
+		log.Printf("统一认证门户已启动 (监听 :%s, Issuer: %s)...\n", cfg.Port, cfg.PublicIssuer)
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("服务启动失败： %v\n", err)
+			log.Fatalf("服务启动失败: %v\n", err)
 		}
 	}()
 
@@ -82,21 +93,21 @@ func main() {
 	signal.Notify(quit, os.Interrupt, syscall.SIGTERM)
 	<-quit
 
-	log.Println(" 收到退出信号，正在优雅关闭服务并立即释放端口...")
+	log.Println("收到退出信号，正在优雅关闭服务...")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	// 主动关闭监听 Socket 释放端口，并等待当前连接处理完毕
 	if err := server.Shutdown(ctx); err != nil {
-		log.Printf(" 服务关闭报错: %v\n", err)
+		log.Printf("服务关闭报错: %v\n", err)
 	}
-
-	log.Println(" 服务已安全退出，端口已成功释放！")
+	log.Println("服务已安全退出！")
 }
 
 func loggingMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		log.Printf("[HTTP] %s %s\n", r.Method, r.URL.Path)
+		if r.URL.Path != "/healthz" {
+			log.Printf("[HTTP] %s %s\n", r.Method, r.URL.Path)
+		}
 		next.ServeHTTP(w, r)
 	})
 }

@@ -1,0 +1,12 @@
+.git
+.github
+.env
+.env.*
+*.db
+*.db-*
+*.pem
+*.log
+config.toml
+oidc-gateway
+deploy/
+README.md
