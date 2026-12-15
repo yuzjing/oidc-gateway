@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # Stage 1: 在构建机原生平台直接交叉编译（纯 Go SQLite 无需 QEMU 模拟，速度极快）
-FROM --platform=$BUILDPLATFORM golang:1.25-bookworm AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS builder
 
 WORKDIR /src
 
