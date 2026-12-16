@@ -384,7 +384,7 @@ const StatusHTML = `
             <div class="user-info">
                 <strong>{{.EmployeeID}}</strong> | {{.Name}} ({{.Department}})
             </div>
-            <p class="desc">您的注册申请已提交至系统。<br>请联系部门管理员或 IT 支持进行审批，通过后即可登录。</p>
+            <p class="desc">您的注册申请已提交至系统。<br>请联系部门管理员或 IT 支持进行审批并开通应用权限。</p>
         {{end}}
 
         <a href="/login" class="btn-back">返回登录页</a>
@@ -521,7 +521,7 @@ const AdminLoginHTML = `
 </html>
 `
 
-// 5. 管理员全用户管理后台 HTML
+// 5. 管理员全用户管理后台 HTML（含应用授权弹窗）
 const AdminHTML = `
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -548,7 +548,7 @@ const AdminHTML = `
             padding: 40px;
         }
         .container {
-            max-width: 1000px;
+            max-width: 1120px;
             margin: 0 auto;
             background: var(--surface);
             border-radius: 12px;
@@ -578,7 +578,7 @@ const AdminHTML = `
         table { width: 100%; border-collapse: collapse; }
         th {
             text-align: left;
-            padding: 16px 32px;
+            padding: 14px 20px;
             background: #f8fafc;
             color: var(--text-light);
             font-size: 12px;
@@ -588,7 +588,7 @@ const AdminHTML = `
             border-bottom: 1px solid var(--border);
         }
         td {
-            padding: 16px 32px;
+            padding: 14px 20px;
             border-bottom: 1px solid var(--border);
             font-size: 14px;
             vertical-align: middle;
@@ -606,11 +606,13 @@ const AdminHTML = `
         }
         .badge-pending { background: #fffbeb; color: #b45309; }
         .badge-approved { background: #ecfdf5; color: #047857; }
+        .badge-app { background: #eff6ff; color: #1d4ed8; font-family: monospace; font-size: 12px; padding: 3px 8px; border-radius: 6px; }
+        .badge-empty { background: #f1f5f9; color: #64748b; font-size: 12px; padding: 3px 8px; border-radius: 6px; }
         
-        .actions { display: flex; gap: 8px; }
+        .actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
         .btn-sm {
             border: none;
-            padding: 6px 12px;
+            padding: 6px 10px;
             border-radius: 6px;
             font-size: 12px;
             font-weight: 500;
@@ -618,6 +620,7 @@ const AdminHTML = `
             transition: opacity 0.2s;
         }
         .btn-approve { background: var(--primary); color: white; }
+        .btn-apps { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
         .btn-delete { background: white; border: 1px solid var(--border); color: var(--text-light); }
         .btn-delete:hover { background: #fef2f2; border-color: #fecaca; color: var(--danger); }
         
@@ -632,6 +635,33 @@ const AdminHTML = `
             background: #f8fafc;
         }
         .footer-nav a { color: var(--primary); text-decoration: none; font-size: 13px; font-weight: 500; }
+
+        .modal-backdrop {
+            display: none;
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.5);
+            z-index: 1000;
+        }
+        .modal-box {
+            background: white;
+            padding: 24px;
+            border-radius: 12px;
+            max-width: 420px;
+            margin: 100px auto;
+        }
+        .app-check-item {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 12px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            margin-bottom: 8px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        .app-check-item:hover { background: #f8fafc; }
     </style>
 </head>
 <body>
@@ -658,6 +688,7 @@ const AdminHTML = `
                     <th>姓名</th>
                     <th>部门</th>
                     <th>虚拟邮箱</th>
+                    <th>已授权系统</th>
                     <th>状态</th>
                     <th style="text-align: right;">操作</th>
                 </tr>
@@ -670,6 +701,13 @@ const AdminHTML = `
                     <td>{{.Department}}</td>
                     <td style="color: var(--text-light); font-size: 13px;">{{.FakeEmail}}</td>
                     <td>
+                        {{if .AllowedApps}}
+                            <span class="badge-app">{{.AllowedApps}}</span>
+                        {{else}}
+                            <span class="badge-empty">未授权</span>
+                        {{end}}
+                    </td>
+                    <td>
                         {{if eq .Status "pending"}}
                             <span class="badge badge-pending">待审核</span>
                         {{else}}
@@ -677,19 +715,28 @@ const AdminHTML = `
                         {{end}}
                     </td>
                     <td style="text-align: right;">
-                        <div class="actions" style="justify-content: flex-end;">
+                        <div class="actions">
                             {{if eq .Status "pending"}}
                                 <form action="/admin/approve" method="POST" style="margin:0;">
                                     <input type="hidden" name="employee_id" value="{{.EmployeeID}}" />
                                     <button type="submit" class="btn-sm btn-approve">通过</button>
                                 </form>
                             {{end}}
+                            <button type="button" class="btn-sm btn-apps"
+                                data-id="{{.EmployeeID}}"
+                                data-name="{{.Name}}"
+                                data-apps="{{.AllowedApps}}"
+                                onclick="openAppsModal(this)">
+                                授权应用
+                            </button>
                             <button type="button" class="btn-sm btn-delete" 
-                                onclick="showResetModal('{{.EmployeeID}}', '{{.Name}}')"
+                                data-id="{{.EmployeeID}}"
+                                data-name="{{.Name}}"
+                                onclick="openResetModal(this)"
                                 style="color: var(--warning); border-color: #fcd34d; background: #fffbeb;">
                                 重置密码
                             </button>
-                            <form action="/admin/delete" method="POST" style="margin:0;" onsubmit="return confirm('警告：确定要永久删除用户 {{.Name}} 吗？此操作不可恢复。');">
+                            <form action="/admin/delete" method="POST" style="margin:0;" onsubmit="return confirm('警告：确定要永久删除该用户吗？此操作不可恢复。');">
                                 <input type="hidden" name="employee_id" value="{{.EmployeeID}}" />
                                 <button type="submit" class="btn-sm btn-delete">删除</button>
                             </form>
@@ -698,7 +745,7 @@ const AdminHTML = `
                 </tr>
                 {{else}}
                 <tr>
-                    <td colspan="6" class="empty-state">暂无用户数据</td>
+                    <td colspan="7" class="empty-state">暂无用户数据</td>
                 </tr>
                 {{end}}
             </tbody>
@@ -709,8 +756,9 @@ const AdminHTML = `
         </div>
     </div>
 
-    <div id="resetModal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.5); z-index:1000;">
-        <div style="background:white; padding:24px; border-radius:12px; max-width:400px; margin:100px auto;">
+    <!-- 重置密码弹窗 -->
+    <div id="resetModal" class="modal-backdrop">
+        <div class="modal-box">
             <h3 style="margin:0 0 8px;">重置密码</h3>
             <p id="resetUserName" style="margin:0 0 16px; color:#64748b; font-size:14px;"></p>
             
@@ -721,7 +769,7 @@ const AdminHTML = `
                         style="width:100%; padding:8px 12px; border:1px solid #e2e8f0; border-radius:6px; box-sizing:border-box; margin-bottom:16px;">
                 
                 <div style="display:flex; gap:8px; justify-content:flex-end;">
-                    <button type="button" onclick="closeResetModal()" 
+                    <button type="button" onclick="closeModal('resetModal')" 
                             style="padding:8px 16px; border:1px solid #e2e8f0; border-radius:6px; background:white; cursor:pointer;">取消</button>
                     <button type="submit" 
                             style="padding:8px 16px; border:none; border-radius:6px; background:#2563eb; color:white; cursor:pointer;">确认重置</button>
@@ -730,19 +778,63 @@ const AdminHTML = `
         </div>
     </div>
 
+    <!-- 应用授权弹窗（动态读取 config.toml 中的 [[apps]]） -->
+    <div id="appsModal" class="modal-backdrop">
+        <div class="modal-box">
+            <h3 style="margin:0 0 8px;">授权可访问系统</h3>
+            <p id="appsUserName" style="margin:0 0 16px; color:#64748b; font-size:14px;"></p>
+
+            <form action="/admin/update-apps" method="POST">
+                <input type="hidden" name="employee_id" id="appsEmployeeID">
+                <div style="margin-bottom:16px;">
+                    {{range .Apps}}
+                    <label class="app-check-item">
+                        <input type="checkbox" name="apps" value="{{.ID}}" class="app-checkbox">
+                        <span>{{.Icon}} <strong>{{.Name}}</strong> <span style="color:#64748b; font-size:12px;">({{.ID}})</span></span>
+                    </label>
+                    {{end}}
+                    <label class="app-check-item" style="border-style:dashed;">
+                        <input type="checkbox" name="apps" value="*" class="app-checkbox">
+                        <span>🌟 <strong>全部系统 (*)</strong> <span style="color:#64748b; font-size:12px;">放行所有未来新增应用</span></span>
+                    </label>
+                </div>
+
+                <div style="display:flex; gap:8px; justify-content:flex-end;">
+                    <button type="button" onclick="closeModal('appsModal')" 
+                            style="padding:8px 16px; border:1px solid #e2e8f0; border-radius:6px; background:white; cursor:pointer;">取消</button>
+                    <button type="submit" 
+                            style="padding:8px 16px; border:none; border-radius:6px; background:#2563eb; color:white; cursor:pointer;">保存权限</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <script>
-    function showResetModal(employeeID, name) {
-        document.getElementById('resetEmployeeID').value = employeeID;
-        document.getElementById('resetUserName').textContent = '用户：' + name;
+    function openResetModal(btn) {
+        document.getElementById('resetEmployeeID').value = btn.dataset.id;
+        document.getElementById('resetUserName').textContent = '用户：' + btn.dataset.name + ' (' + btn.dataset.id + ')';
         document.getElementById('resetModal').style.display = 'block';
     }
 
-    function closeResetModal() {
-        document.getElementById('resetModal').style.display = 'none';
+    function openAppsModal(btn) {
+        document.getElementById('appsEmployeeID').value = btn.dataset.id;
+        document.getElementById('appsUserName').textContent = '为 [' + btn.dataset.name + ' (' + btn.dataset.id + ')] 勾选允许访问的系统：';
+        var current = (btn.dataset.apps || '').split(',').map(function(s){ return s.trim(); }).filter(Boolean);
+        var boxes = document.querySelectorAll('#appsModal .app-checkbox');
+        boxes.forEach(function(cb) {
+            cb.checked = current.indexOf(cb.value) !== -1;
+        });
+        document.getElementById('appsModal').style.display = 'block';
     }
 
-    document.getElementById('resetModal').addEventListener('click', function(e) {
-        if (e.target === this) closeResetModal();
+    function closeModal(id) {
+        document.getElementById(id).style.display = 'none';
+    }
+
+    ['resetModal', 'appsModal'].forEach(function(id) {
+        document.getElementById(id).addEventListener('click', function(e) {
+            if (e.target === this) closeModal(id);
+        });
     });
     </script>
 </body>
@@ -1073,6 +1165,15 @@ const PortalHTML = `
             font-weight: 600;
             color: var(--primary);
         }
+        .empty-portal {
+            background: var(--surface);
+            border: 1px dashed var(--border);
+            border-radius: 14px;
+            padding: 48px 24px;
+            text-align: center;
+            color: var(--text-sub);
+            font-size: 14px;
+        }
     </style>
 </head>
 <body>
@@ -1090,8 +1191,9 @@ const PortalHTML = `
 
     <main class="container">
         <h1 class="section-title">请选择要进入的系统</h1>
-        <p class="section-sub">您已完成统一身份认证，点击下方应用卡片即可进入对应平台（关联邮箱：{{.User.FakeEmail}}）</p>
+        <p class="section-sub">您已完成统一身份认证，点击下方已授权的应用卡片即可进入（关联邮箱：{{.User.FakeEmail}}）</p>
 
+        {{if .Apps}}
         <div class="grid">
             {{range .Apps}}
             <a href="{{.EntryURL}}" class="app-card">
@@ -1102,7 +1204,82 @@ const PortalHTML = `
             </a>
             {{end}}
         </div>
+        {{else}}
+        <div class="empty-portal">
+            当前账号暂未开通任何业务系统访问权限，请联系 IT 管理员在后台为您授权应用。
+        </div>
+        {{end}}
     </main>
+</body>
+</html>
+`
+
+// 10. 403 无权访问拦截页面 HTML
+const ForbiddenHTML = `
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>无权访问 - {{.CompanyName}}</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: #f8fafc;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            color: #0f172a;
+        }
+        .card {
+            background: white;
+            padding: 40px;
+            border-radius: 16px;
+            box-shadow: 0 10px 25px -5px rgba(0,0,0,0.08);
+            text-align: center;
+            max-width: 420px;
+            width: 92%;
+        }
+        .icon { font-size: 48px; margin-bottom: 16px; }
+        h2 { margin: 0 0 12px; font-size: 20px; color: #dc2626; }
+        p { color: #64748b; font-size: 14px; line-height: 1.6; margin: 0 0 28px; }
+        .actions { display: flex; gap: 12px; justify-content: center; }
+        .btn-primary {
+            background: #2563eb;
+            color: white;
+            padding: 10px 20px;
+            border-radius: 8px;
+            text-decoration: none;
+            font-size: 14px;
+            font-weight: 500;
+        }
+        .btn-secondary {
+            background: white;
+            color: #64748b;
+            border: 1px solid #e2e8f0;
+            padding: 10px 20px;
+            border-radius: 8px;
+            text-decoration: none;
+            font-size: 14px;
+        }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <div class="icon">🚫</div>
+        <h2>暂无该系统访问权限</h2>
+        <p>
+            员工 <strong>{{.User.Name}} ({{.User.EmployeeID}})</strong>，您已通过统一认证，<br>
+            但尚未获得 <strong>{{.AppName}} ({{.AppID}})</strong> 的访问授权。<br><br>
+            如需使用，请联系 IT 管理员在后台为您开通权限。
+        </p>
+        <div class="actions">
+            <a href="/portal" class="btn-primary">返回我的工作台</a>
+            <a href="/logout" class="btn-secondary">切换账号</a>
+        </div>
+    </div>
 </body>
 </html>
 `

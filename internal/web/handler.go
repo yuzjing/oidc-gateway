@@ -19,10 +19,13 @@ import (
 	"time"
 )
 
+const userSessionCookieName = "oidc_gw_session"
+
 type AdminPageData struct {
 	ResetSuccess string
 	ResetError   string
 	Users        []*db.User
+	Apps         []config.OIDCApp
 }
 
 type PortalPageData struct {
@@ -30,6 +33,13 @@ type PortalPageData struct {
 	User        *db.User
 	Apps        []config.OIDCApp
 	IsAdmin     bool
+}
+
+type ForbiddenPageData struct {
+	CompanyName string
+	User        *db.User
+	AppName     string
+	AppID       string
 }
 
 type WebHandler struct {
@@ -42,6 +52,27 @@ func NewWebHandler(repo *db.UserRepo, wechatClient *wechat.Client) *WebHandler {
 		userRepo:     repo,
 		wechatClient: wechatClient,
 	}
+}
+
+// ---------- 权限校验核心函数 ----------
+
+func canAccessApp(user *db.User, app config.OIDCApp) bool {
+	if user == nil || user.Status != "approved" {
+		return false
+	}
+	if strings.EqualFold(user.Role, "admin") {
+		return true
+	}
+	if app.RequiredRole != "" && !strings.EqualFold(user.Role, app.RequiredRole) {
+		return false
+	}
+	for _, item := range strings.Split(user.AllowedApps, ",") {
+		trimmed := strings.TrimSpace(item)
+		if trimmed == "*" || (trimmed != "" && trimmed == app.ID) {
+			return true
+		}
+	}
+	return false
 }
 
 // ---------- 会话签名工具（防 Cookie 篡改） ----------
@@ -89,6 +120,17 @@ func buildCallbackURL(redirectURI, code, state string) (string, error) {
 	return u.String(), nil
 }
 
+func renderForbidden(w http.ResponseWriter, user *db.User, app config.OIDCApp) {
+	w.WriteHeader(http.StatusForbidden)
+	tmpl, _ := template.New("forbidden").Parse(ForbiddenHTML)
+	_ = tmpl.Execute(w, ForbiddenPageData{
+		CompanyName: config.Global.CompanyName,
+		User:        user,
+		AppName:     app.Name,
+		AppID:       app.ID,
+	})
+}
+
 // ---------- 登录、门户与登出 ----------
 
 func (h *WebHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
@@ -109,25 +151,39 @@ func (h *WebHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		clientID = r.URL.Query().Get("client_id")
 	}
 
-	// 若带有 redirect_uri，先做白名单验证（防开放重定向）
+	var targetApp config.OIDCApp
+	var hasTargetApp bool
 	if redirectURI != "" {
 		app, ok := matchAppByRedirectURI(redirectURI)
 		if !ok {
 			http.Error(w, "非法的回调地址 redirect_uri", http.StatusBadRequest)
 			return
 		}
-		if clientID == "" {
-			clientID = app.ID
+		if clientID != "" && clientID != app.ID {
+			if explicitApp, ok := findAppByID(clientID); ok {
+				app = explicitApp
+			} else {
+				http.Error(w, "非法的 client_id", http.StatusBadRequest)
+				return
+			}
 		}
+		clientID = app.ID
+		targetApp = app
+		hasTargetApp = true
 	}
 
 	if r.Method == http.MethodGet {
-		if cookie, err := r.Cookie("user_session"); err == nil {
+		if cookie, err := r.Cookie(userSessionCookieName); err == nil {
 			if empID, ok := verifyUserSession(cookie.Value); ok {
 				user, _ := h.userRepo.GetByEmployeeID(empID)
 				if user != nil && user.Status == "approved" {
-					if redirectURI != "" {
-						// 从业务系统跳来且网关已登录：直接 302 静默回跳
+					if hasTargetApp {
+						// 防线 2（已登录静默跳转拦截）：无权则直接拒绝发 code
+						if !canAccessApp(user, targetApp) {
+							log.Printf("[AUTHZ] 拦截未授权访问: 工号=%s 目标应用=%s\n", user.EmployeeID, targetApp.ID)
+							renderForbidden(w, user, targetApp)
+							return
+						}
 						code := issueAuthCode(user.EmployeeID, nonce, clientID)
 						targetURL, err := buildCallbackURL(redirectURI, code, state)
 						if err != nil {
@@ -137,7 +193,6 @@ func (h *WebHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 						http.Redirect(w, r, targetURL, http.StatusFound)
 						return
 					}
-					// 直接打开网关：进入应用工作台门户
 					http.Redirect(w, r, "/portal", http.StatusFound)
 					return
 				}
@@ -198,9 +253,8 @@ func (h *WebHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 
 	log.Printf("[USER] 工号 %s (%s) 登录成功！\n", user.EmployeeID, user.Name)
 
-	// 签发防篡改会话 Cookie
 	http.SetCookie(w, &http.Cookie{
-		Name:     "user_session",
+		Name:     userSessionCookieName,
 		Value:    signUserSession(user.EmployeeID, 2*time.Hour),
 		Path:     "/",
 		HttpOnly: true,
@@ -208,7 +262,13 @@ func (h *WebHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   7200,
 	})
 
-	if redirectURI != "" {
+	if hasTargetApp {
+		// 防线 2（表单登录跳转拦截）：无权则保留登录态但拒绝跳进目标系统
+		if !canAccessApp(user, targetApp) {
+			log.Printf("[AUTHZ] 拦截未授权访问: 工号=%s 目标应用=%s\n", user.EmployeeID, targetApp.ID)
+			renderForbidden(w, user, targetApp)
+			return
+		}
 		code := issueAuthCode(user.EmployeeID, nonce, clientID)
 		targetURL, err := buildCallbackURL(redirectURI, code, state)
 		if err != nil {
@@ -223,7 +283,7 @@ func (h *WebHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *WebHandler) HandlePortal(w http.ResponseWriter, r *http.Request) {
-	cookie, err := r.Cookie("user_session")
+	cookie, err := r.Cookie(userSessionCookieName)
 	if err != nil {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
@@ -239,10 +299,10 @@ func (h *WebHandler) HandlePortal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	isAdmin := strings.EqualFold(user.Role, "admin")
+	// 防线 1：门户只展示该员工有权限看到的系统卡片
 	var visibleApps []config.OIDCApp
 	for _, app := range config.Global.Apps {
-		if app.RequiredRole == "" || (app.RequiredRole == "admin" && isAdmin) {
+		if canAccessApp(user, app) {
 			visibleApps = append(visibleApps, app)
 		}
 	}
@@ -252,13 +312,13 @@ func (h *WebHandler) HandlePortal(w http.ResponseWriter, r *http.Request) {
 		CompanyName: config.Global.CompanyName,
 		User:        user,
 		Apps:        visibleApps,
-		IsAdmin:     isAdmin,
+		IsAdmin:     strings.EqualFold(user.Role, "admin"),
 	})
 }
 
 func (h *WebHandler) HandleLogout(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     "user_session",
+		Name:     userSessionCookieName,
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
@@ -293,11 +353,12 @@ func (h *WebHandler) HandleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	newUser := &db.User{
-		EmployeeID: employeeID,
-		Name:       name,
-		Department: department,
-		Password:   password,
-		FakeEmail:  fmt.Sprintf("%s@%s", employeeID, config.Global.FakeEmailDomain),
+		EmployeeID:  employeeID,
+		Name:        name,
+		Department:  department,
+		Password:    password,
+		FakeEmail:   fmt.Sprintf("%s@%s", employeeID, config.Global.FakeEmailDomain),
+		AllowedApps: "", // 新注册账号默认不开放系统，由管理员在后台勾选授权
 	}
 
 	if err := h.userRepo.CreatePendingUser(newUser); err != nil {
@@ -310,7 +371,7 @@ func (h *WebHandler) HandleRegister(w http.ResponseWriter, r *http.Request) {
 	_ = tmpl.Execute(w, newUser)
 }
 
-// ---------- 管理员后台逻辑（全部强制鉴权 + 互斥锁保护） ----------
+// ---------- 管理员后台逻辑 ----------
 
 var (
 	currentAdminToken string
@@ -353,6 +414,7 @@ func (h *WebHandler) HandleAdmin(w http.ResponseWriter, r *http.Request) {
 		ResetSuccess: r.URL.Query().Get("success"),
 		ResetError:   r.URL.Query().Get("error"),
 		Users:        allUsers,
+		Apps:         config.Global.Apps,
 	})
 }
 
@@ -367,6 +429,44 @@ func (h *WebHandler) HandleApprove(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[ADMIN] 管理员通过了工号 %s 的审核申请\n", employeeID)
 	}
 	http.Redirect(w, r, "/admin", http.StatusFound)
+}
+
+func (h *WebHandler) HandleUpdateApps(w http.ResponseWriter, r *http.Request) {
+	if !isAdminAuthenticated(r) {
+		http.Error(w, "未授权操作", http.StatusUnauthorized)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Redirect(w, r, "/admin", http.StatusFound)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Redirect(w, r, "/admin?error="+url.QueryEscape("表单解析失败"), http.StatusFound)
+		return
+	}
+
+	employeeID := strings.TrimSpace(r.FormValue("employee_id"))
+	selected := r.Form["apps"]
+
+	var clean []string
+	for _, s := range selected {
+		s = strings.TrimSpace(s)
+		if s == "*" {
+			clean = []string{"*"}
+			break
+		}
+		if _, ok := findAppByID(s); ok {
+			clean = append(clean, s)
+		}
+	}
+	allowedStr := strings.Join(clean, ",")
+
+	if err := h.userRepo.UpdateAllowedApps(employeeID, allowedStr); err != nil {
+		http.Redirect(w, r, "/admin?error="+url.QueryEscape("授权更新失败："+err.Error()), http.StatusFound)
+		return
+	}
+	log.Printf("[ADMIN] 更新工号 %s 授权系统为: [%s]\n", employeeID, allowedStr)
+	http.Redirect(w, r, "/admin?success="+url.QueryEscape("工号 ["+employeeID+"] 的系统权限已更新！"), http.StatusFound)
 }
 
 func (h *WebHandler) HandleAdminLogin(w http.ResponseWriter, r *http.Request) {

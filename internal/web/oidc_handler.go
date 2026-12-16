@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"oidc-gateway/config"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -44,6 +45,10 @@ func ensureRSAKey() *rsa.PrivateKey {
 		if config.Global != nil && config.Global.RSAKeyPath != "" {
 			keyPath = config.Global.RSAKeyPath
 		}
+		if dir := filepath.Dir(keyPath); dir != "" && dir != "." {
+			_ = os.MkdirAll(dir, 0750)
+		}
+
 		if data, err := os.ReadFile(keyPath); err == nil {
 			if block, _ := pem.Decode(data); block != nil {
 				if priv, err := x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
@@ -84,7 +89,6 @@ func resolveIssuer(r *http.Request) string {
 	return scheme + "://" + host
 }
 
-// matchAppByRedirectURI 校验回调地址白名单并反推对应的 client_id
 func matchAppByRedirectURI(redirectURI string) (config.OIDCApp, bool) {
 	if config.Global == nil {
 		return config.OIDCApp{}, false
@@ -94,6 +98,18 @@ func matchAppByRedirectURI(redirectURI string) (config.OIDCApp, bool) {
 			if redirectURI == allowed || strings.HasPrefix(redirectURI, allowed+"?") {
 				return app, true
 			}
+		}
+	}
+	return config.OIDCApp{}, false
+}
+
+func findAppByID(clientID string) (config.OIDCApp, bool) {
+	if config.Global == nil {
+		return config.OIDCApp{}, false
+	}
+	for _, app := range config.Global.Apps {
+		if app.ID == clientID {
+			return app, true
 		}
 	}
 	return config.OIDCApp{}, false
@@ -140,7 +156,7 @@ func (h *WebHandler) HandleOIDCAuthorize(w http.ResponseWriter, r *http.Request)
 	}
 	app, ok := matchAppByRedirectURI(redirectURI)
 	if !ok {
-		http.Error(w, "未授权的 redirect_uri，请检查 apps 配置", http.StatusBadRequest)
+		http.Error(w, "未授权的 redirect_uri，请检查 config.toml 配置", http.StatusBadRequest)
 		return
 	}
 
@@ -164,28 +180,18 @@ func (h *WebHandler) HandleOIDCToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 1. 校验 client_id / client_secret（支持 Basic Auth 和 POST Form）
 	clientID, clientSecret, ok := r.BasicAuth()
 	if !ok {
 		clientID = r.FormValue("client_id")
 		clientSecret = r.FormValue("client_secret")
 	}
 
-	clientMatched := false
-	if config.Global != nil {
-		for _, app := range config.Global.Apps {
-			if app.ID == clientID && app.ClientSecret == clientSecret {
-				clientMatched = true
-				break
-			}
-		}
-	}
-	if !clientMatched {
+	matchedApp, appFound := findAppByID(clientID)
+	if !appFound || matchedApp.ClientSecret == "" || matchedApp.ClientSecret != clientSecret {
 		http.Error(w, `{"error":"invalid_client"}`, http.StatusUnauthorized)
 		return
 	}
 
-	// 2. 一次性消费授权码并验证过期时间 & ClientID 归属
 	code := r.FormValue("code")
 	authCodesMu.Lock()
 	authData, exists := authCodes[code]
@@ -209,6 +215,14 @@ func (h *WebHandler) HandleOIDCToken(w http.ResponseWriter, r *http.Request) {
 
 	employeeID := authData.EmployeeID
 	user, _ := h.userRepo.GetByEmployeeID(employeeID)
+
+	// 防线 3：Token 交换阶段再次强制核验应用访问权限
+	if !canAccessApp(user, matchedApp) {
+		log.Printf("[AUTHZ] 拦截越权 Token 交换: 工号=%s 目标应用=%s\n", employeeID, matchedApp.ID)
+		http.Error(w, `{"error":"access_denied","error_description":"user is not authorized for this application"}`, http.StatusForbidden)
+		return
+	}
+
 	name := employeeID
 	email := fmt.Sprintf("%s@%s", employeeID, config.Global.FakeEmailDomain)
 	role := "user"
@@ -224,7 +238,6 @@ func (h *WebHandler) HandleOIDCToken(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 3. 使用 RS256 签发 ID Token
 	privKey := ensureRSAKey()
 	now := time.Now()
 	claims := jwt.MapClaims{
