@@ -3,7 +3,7 @@ port = "3090"
 host_ip = "192.168.17.220"
 public_issuer = "http://192.168.17.220:3090"
 company_name = "企业 AI 统一认证平台"
-fake_email_domain = "company.com"
+fake_email_domain = "tcae.com"
 
 [storage]
 db_path = "/data/oidc.db"
@@ -15,8 +15,8 @@ id = "weknora"
 name = "WeKnora 企业知识库"
 description = "RAG 智能问答、多模态文档检索与 GraphRAG 平台"
 icon = "📚"
-entry_url = "http://192.168.17.220:30994/login"
-redirect_uris = ["http://192.168.17.220:30994/api/v1/auth/oidc/callback"]
+entry_url = "http://192.168.17.220:48851/api/v1/auth/oidc/start"
+redirect_uris = ["http://192.168.17.220:48851/api/v1/auth/oidc/callback"]
 
 [[apps]]
 id = "openwebui"
